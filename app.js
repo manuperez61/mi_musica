@@ -2,6 +2,9 @@ const CLIENT_ID = "978823119683-78rs1b7f1vne1acp3feg67qa4adrvtck.apps.googleuser
 const FOLDER_ID = "1xAAs-wg-8PIWoFi7UVnXCdncJI1ABnZJ";
 const SCOPES = "https://www.googleapis.com/auth/drive.readonly";
 
+const STORAGE_TOKEN_KEY = "mimusica_gd_token";
+const STORAGE_EXP_KEY = "mimusica_gd_exp";
+
 const PLAY_SVG = `<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>`;
 const PAUSE_SVG = `<svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>`;
 const DEFAULT_COVER = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(
@@ -47,35 +50,43 @@ const seekBar = document.getElementById("seekBar");
 const currentTimeEl = document.getElementById("currentTime");
 const durationEl = document.getElementById("duration");
 
-window.onload = () => {
+window.onload = async () => {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
 
-  // Inicializar iconos y portadas por defecto
   miniCover.src = DEFAULT_COVER;
   fpCover.src = DEFAULT_COVER;
   setPlayIcons(false);
 
-  tokenClient = google.accounts.oauth2.initTokenClient({
-    client_id: CLIENT_ID,
-    scope: SCOPES,
-    callback: async (tokenResponse) => {
-      if (tokenResponse.error) {
-        statusEl.textContent = "Error de autenticación: " + tokenResponse.error;
-        return;
-      }
-      accessToken = tokenResponse.access_token;
-      loginBtn.style.display = "none";
-      await loadTracks();
-    },
+  const initOAuth = () => {
+    if (!window.google?.accounts?.oauth2) {
+      setTimeout(initOAuth, 150);
+      return;
+    }
+
+    tokenClient = google.accounts.oauth2.initTokenClient({
+      client_id: CLIENT_ID,
+      scope: SCOPES,
+      callback: async (tokenResponse) => {
+        if (tokenResponse.error) {
+          statusEl.textContent = "Error de autenticación: " + tokenResponse.error;
+          loginBtn.style.display = "inline-block";
+          return;
+        }
+        saveToken(tokenResponse.access_token, tokenResponse.expires_in);
+        loginBtn.style.display = "none";
+        await loadTracks();
+      },
+    });
+  };
+  initOAuth();
+
+  loginBtn.addEventListener("click", () => {
+    if (tokenClient) tokenClient.requestAccessToken({ prompt: "" });
   });
 
-  loginBtn.addEventListener("click", () => tokenClient.requestAccessToken());
-
-  // Abrir / cerrar reproductor completo
   miniPlayer.addEventListener("click", () => fullPlayer.classList.add("open"));
   closePlayerBtn.addEventListener("click", () => fullPlayer.classList.remove("open"));
 
-  // Evitar que el botón de play de la mini-barra abra el reproductor completo
   miniPlayBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     togglePlay();
@@ -97,7 +108,7 @@ window.onload = () => {
 
   searchInput.addEventListener("input", () => {
     const q = searchInput.value.toLowerCase().trim();
-    filteredTracks = allTracks.filter(t => t.name.toLowerCase().includes(q));
+    filteredTracks = allTracks.filter((t) => t.name.toLowerCase().includes(q));
     renderList();
   });
 
@@ -106,7 +117,7 @@ window.onload = () => {
   audio.addEventListener("ended", () => {
     if (isRepeat) {
       audio.currentTime = 0;
-      audio.play();
+      audio.play().catch(() => {});
     } else {
       playNext();
     }
@@ -127,7 +138,40 @@ window.onload = () => {
       audio.currentTime = (seekBar.value / 100) * audio.duration;
     }
   });
+
+  const savedToken = getValidSavedToken();
+  if (savedToken) {
+    accessToken = savedToken;
+    loginBtn.style.display = "none";
+    await loadTracks();
+  }
 };
+
+function saveToken(token, expiresInSec = 3600) {
+  accessToken = token;
+  const expTime = Date.now() + Math.max(60, Number(expiresInSec) - 60) * 1000;
+  try {
+    localStorage.setItem(STORAGE_TOKEN_KEY, token);
+    localStorage.setItem(STORAGE_EXP_KEY, String(expTime));
+  } catch (_) {}
+}
+
+function clearSavedToken() {
+  accessToken = null;
+  try {
+    localStorage.removeItem(STORAGE_TOKEN_KEY);
+    localStorage.removeItem(STORAGE_EXP_KEY);
+  } catch (_) {}
+}
+
+function getValidSavedToken() {
+  try {
+    const token = localStorage.getItem(STORAGE_TOKEN_KEY);
+    const exp = Number(localStorage.getItem(STORAGE_EXP_KEY) || 0);
+    if (token && Date.now() < exp) return token;
+  } catch (_) {}
+  return null;
+}
 
 function setPlayIcons(isPlaying) {
   const icon = isPlaying ? PAUSE_SVG : PLAY_SVG;
@@ -137,7 +181,7 @@ function setPlayIcons(isPlaying) {
 
 function togglePlay() {
   if (!audio.src) return;
-  if (audio.paused) audio.play();
+  if (audio.paused) audio.play().catch(() => {});
   else audio.pause();
 }
 
@@ -146,21 +190,34 @@ async function loadTracks() {
   const query = `'${FOLDER_ID}' in parents and trashed = false and (mimeType contains 'audio/' or name contains '.mp3' or name contains '.m4a' or name contains '.flac')`;
   const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name,mimeType)&pageSize=500`;
 
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  const data = await res.json();
+  try {
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
 
-  if (!data.files || data.files.length === 0) {
-    statusEl.textContent = "No se encontraron archivos de audio en la carpeta.";
-    return;
+    if (res.status === 401) {
+      clearSavedToken();
+      loginBtn.style.display = "inline-block";
+      statusEl.textContent = "Sesión caducada. Pulsa Conectar Drive.";
+      return;
+    }
+
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+    const data = await res.json();
+    if (!data.files || data.files.length === 0) {
+      statusEl.textContent = "No se encontraron archivos de audio en la carpeta.";
+      return;
+    }
+
+    allTracks = data.files.sort((a, b) => a.name.localeCompare(b.name));
+    filteredTracks = [...allTracks];
+    statusEl.textContent = `${allTracks.length} canciones en tu biblioteca`;
+    searchInput.style.display = "block";
+    renderList();
+  } catch (err) {
+    statusEl.textContent = `Error al cargar la biblioteca: ${err.message}`;
   }
-
-  allTracks = data.files.sort((a, b) => a.name.localeCompare(b.name));
-  filteredTracks = [...allTracks];
-  statusEl.textContent = `${allTracks.length} canciones en tu biblioteca`;
-  searchInput.style.display = "block";
-  renderList();
 }
 
 function renderList() {
@@ -171,7 +228,7 @@ function renderList() {
 
     const indexSpan = document.createElement("span");
     indexSpan.className = "track-index";
-    indexSpan.textContent = track.id === currentTrackId ? "♪" : (i + 1);
+    indexSpan.textContent = track.id === currentTrackId ? "♪" : i + 1;
 
     const titleDiv = document.createElement("div");
     titleDiv.className = "track-title";
@@ -184,8 +241,17 @@ function renderList() {
   });
 }
 
+function inferAudioMime(track) {
+  if (track.mimeType && track.mimeType.startsWith("audio/")) return track.mimeType;
+  const lower = track.name.toLowerCase();
+  if (lower.endsWith(".m4a") || lower.endsWith(".aac")) return "audio/mp4";
+  if (lower.endsWith(".flac")) return "audio/flac";
+  if (lower.endsWith(".ogg")) return "audio/ogg";
+  return "audio/mpeg";
+}
+
 async function playTrackById(id) {
-  const track = allTracks.find(t => t.id === id);
+  const track = allTracks.find((t) => t.id === id);
   if (!track) return;
 
   currentTrackId = track.id;
@@ -193,40 +259,61 @@ async function playTrackById(id) {
   updateMetadataUI(fallbackName, "Cargando...", "", DEFAULT_COVER);
   renderList();
 
-  const res = await fetch(
-    `https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`,
-    { headers: { Authorization: `Bearer ${accessToken}` } }
-  );
-  const blob = await res.blob();
+  try {
+    const res = await fetch(
+      `https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
 
-  if (currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
-  currentBlobUrl = URL.createObjectURL(blob);
+    if (res.status === 401) {
+      clearSavedToken();
+      loginBtn.style.display = "inline-block";
+      updateMetadataUI(fallbackName, "Sesión caducada", "", DEFAULT_COVER);
+      return;
+    }
 
-  audio.src = currentBlobUrl;
-  audio.play();
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
-  // Extraer metadatos (título, artista, álbum y portada) si existen en el archivo
-  if (window.jsmediatags) {
-    window.jsmediatags.read(blob, {
-      onSuccess: (tag) => {
-        const t = tag.tags;
-        const title = t.title || fallbackName;
-        const artist = t.artist || "Artista desconocido";
-        const album = t.album || "Álbum desconocido";
-        let cover = DEFAULT_COVER;
+    const rawBlob = await res.blob();
+    const mime = inferAudioMime(track);
+    const blob = new Blob([rawBlob], { type: mime });
 
-        if (t.picture) {
-          const { data, format } = t.picture;
-          let base64 = "";
-          for (let i = 0; i < data.length; i++) base64 += String.fromCharCode(data[i]);
-          cover = `data:${format};base64,${window.btoa(base64)}`;
-        }
-        updateMetadataUI(title, artist, album, cover);
-      },
-      onError: () => updateMetadataUI(fallbackName, "Google Drive", "", DEFAULT_COVER),
-    });
-  } else {
-    updateMetadataUI(fallbackName, "Google Drive", "", DEFAULT_COVER);
+    if (currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
+    currentBlobUrl = URL.createObjectURL(blob);
+
+    audio.src = currentBlobUrl;
+    audio.load();
+    await audio.play();
+
+    if (window.jsmediatags) {
+      window.jsmediatags.read(blob, {
+        onSuccess: (tag) => {
+          const t = tag.tags || {};
+          const title = t.title || fallbackName;
+          const artist = t.artist || "Artista desconocido";
+          const album = t.album || "Álbum desconocido";
+          let cover = DEFAULT_COVER;
+
+          if (t.picture && t.picture.data && t.picture.data.length) {
+            const { data, format } = t.picture;
+            const bytes = new Uint8Array(data);
+            let binary = "";
+            const chunkSize = 0x8000;
+            for (let i = 0; i < bytes.length; i += chunkSize) {
+              binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+            }
+            cover = `data:${format || "image/jpeg"};base64,${window.btoa(binary)}`;
+          }
+          updateMetadataUI(title, artist, album, cover);
+        },
+        onError: () => updateMetadataUI(fallbackName, "Google Drive", "", DEFAULT_COVER),
+      });
+    } else {
+      updateMetadataUI(fallbackName, "Google Drive", "", DEFAULT_COVER);
+    }
+  } catch (err) {
+    console.error(err);
+    updateMetadataUI(fallbackName, `Error: ${err.message}`, "", DEFAULT_COVER);
   }
 }
 
@@ -261,7 +348,7 @@ function playNext() {
     playTrackById(randomTrack.id);
     return;
   }
-  const idx = allTracks.findIndex(t => t.id === currentTrackId);
+  const idx = allTracks.findIndex((t) => t.id === currentTrackId);
   playTrackById(allTracks[(idx + 1) % allTracks.length].id);
 }
 
@@ -271,7 +358,7 @@ function playPrev() {
     audio.currentTime = 0;
     return;
   }
-  const idx = allTracks.findIndex(t => t.id === currentTrackId);
+  const idx = allTracks.findIndex((t) => t.id === currentTrackId);
   playTrackById(allTracks[(idx - 1 + allTracks.length) % allTracks.length].id);
 }
 
