@@ -11,6 +11,7 @@ const STORAGE_RECENT_PL_KEY = "mimusica_recent_playlists";
 const STORAGE_EQ_KEY = "mimusica_eq";
 const STORAGE_AVATAR_KEY = "mimusica_avatar";
 
+const LIKED_PLAYLIST_ID = "__liked__";
 const EQ_FREQS = [60, 230, 910, 3600, 14000];
 const EQ_PRESETS = {
   flat: [0, 0, 0, 0, 0],
@@ -23,6 +24,7 @@ const EQ_PRESETS = {
 const PLAY_SVG = `<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>`;
 const PAUSE_SVG = `<svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>`;
 const MUSIC_NOTE_SVG = `<svg viewBox="0 0 24 24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>`;
+const HEART_SVG = `<svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>`;
 const DEFAULT_COVER = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300"><rect width="300" height="300" fill="#222"/><path d="M180 70v105.5c-5.9-3.4-12.7-5.5-20-5.5-22.1 0-40 17.9-40 40s17.9 40 40 40 40-17.9 40-40V110h40V70h-60z" fill="#555"/></svg>`
 );
@@ -45,13 +47,13 @@ const THEMES = [
 
 let tokenClient, accessToken = null;
 let allTracks = [], recentUploads = [], activeQueue = [];
-let trackMetaCache = {}; // trackId -> { title, artist, album, cover }
+let trackMetaCache = {};
 let currentTrackId = null, currentBlobUrl = null;
 let isShuffle = false, isRepeat = false;
 let currentPlaylistId = null;
 
 let favorites = loadJson(STORAGE_FAVS_KEY, []);
-let playlists = loadJson(STORAGE_PLAYLISTS_KEY, []); // { id, name, description, cover, tracks }
+let playlists = loadJson(STORAGE_PLAYLISTS_KEY, []);
 let recentPlaylistIds = loadJson(STORAGE_RECENT_PL_KEY, []);
 let eqState = loadJson(STORAGE_EQ_KEY, { enabled: false, preset: "flat", gains: [0, 0, 0, 0, 0] });
 
@@ -66,6 +68,9 @@ function loadJson(key, fallback) {
 }
 function saveJson(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) {}
+}
+function formatTrackCount(n) {
+  return `${n} ${n === 1 ? "canción" : "canciones"}`;
 }
 
 window.onload = async () => {
@@ -131,7 +136,6 @@ function bindEvents() {
 
   document.querySelectorAll(".tab-btn").forEach((btn) => btn.onclick = () => switchTab(btn.dataset.tab));
 
-  // Biblioteca
   $("openCreatePlaylistRow").onclick = openCreatePlaylistSheet;
   $("openLikedRow").onclick = () => openLikedDetail();
   $("backToLibraryBtn").onclick = () => {
@@ -142,7 +146,6 @@ function bindEvents() {
     renderRecentPlaylists();
   };
 
-  // Acciones dentro de playlist
   $("plAddTracksBtn").onclick = () => { if (currentPlaylistId) openAddTracksPicker(currentPlaylistId); };
   $("plMenuBtn").onclick = () => { if (currentPlaylistId) openPlaylistOptionsSheet(currentPlaylistId); };
   $("plEditBtn").onclick = () => { if (currentPlaylistId) openEditPlaylistSheet(currentPlaylistId); };
@@ -159,22 +162,19 @@ function bindEvents() {
     e.target.value = "";
   };
 
-  // Buscador + Micrófono
   $("searchInput").oninput = () => renderSearchResults($("searchInput").value);
   setupVoiceSearch();
-
   $("startRadioBtn").onclick = startRandomRadio;
 
-  // Mini-barra y reproductor
   $("miniPlayer").onclick = () => $("fullPlayer").classList.add("open");
   $("closePlayerBtn").onclick = () => $("fullPlayer").classList.remove("open");
   $("miniPrevBtn").onclick = (e) => { e.stopPropagation(); playPrev(); };
   $("miniPlayBtn").onclick = (e) => { e.stopPropagation(); togglePlay(); };
   $("miniNextBtn").onclick = (e) => { e.stopPropagation(); playNext(); };
 
-  $("fpFavBtn").onclick = () => { if (currentTrackId) toggleFavorite(currentTrackId); };
-  $("moreOptionsBtn").onclick = openMoreOptionsSheet;
-  $("sheetBackdrop").onclick = (e) => { if (e.target === $("sheetBackdrop")) $("sheetBackdrop").classList.remove("open"); };
+  $("fpFavBtn").onclick = () => { if (currentTrackId) openAddToPlaylistsSheet(currentTrackId); };
+  $("moreOptionsBtn").onclick = () => { if (currentTrackId) openAddToPlaylistsSheet(currentTrackId); };
+  $("sheetBackdrop").onclick = (e) => { if (e.target === $("sheetBackdrop")) closeSheet(); };
 
   $("playPauseBtn").onclick = togglePlay;
   $("prevBtn").onclick = playPrev;
@@ -197,6 +197,62 @@ function bindEvents() {
   $("seekBar").oninput = () => {
     if (!isNaN(audio.duration) && audio.duration > 0) audio.currentTime = ($("seekBar").value / 100) * audio.duration;
   };
+}
+
+function openSheet(innerHtml, { title = "", subtitle = "" } = {}) {
+  const sheet = $("sheetContent");
+  sheet.style.setProperty("--drag-x", "0px");
+  sheet.style.setProperty("--drag-y", "0px");
+  sheet.innerHTML = `
+    <div class="sheet-drag-handle" id="sheetDragHandle" title="Arrastra para mover">
+      <div class="drag-bar"></div>
+      <div class="sheet-header-row">
+        <div style="font-weight:700;font-size:1.02rem;">${escapeHtml(title)}</div>
+        ${subtitle ? `<div style="font-size:0.82rem;color:var(--muted);margin-top:2px;">${escapeHtml(subtitle)}</div>` : ""}
+      </div>
+    </div>
+    <div id="sheetBody">${innerHtml}</div>
+  `;
+  $("sheetBackdrop").classList.add("open");
+  bindSheetDrag(sheet);
+}
+
+function closeSheet() {
+  $("sheetBackdrop").classList.remove("open");
+  const sheet = $("sheetContent");
+  sheet.style.setProperty("--drag-x", "0px");
+  sheet.style.setProperty("--drag-y", "0px");
+}
+
+function bindSheetDrag(sheet) {
+  const handle = sheet.querySelector("#sheetDragHandle");
+  if (!handle) return;
+  let dragging = false, startX = 0, startY = 0, currentX = 0, currentY = 0;
+
+  const onDown = (e) => {
+    dragging = true;
+    const pt = e.touches ? e.touches[0] : e;
+    startX = pt.clientX - currentX;
+    startY = pt.clientY - currentY;
+  };
+  const onMove = (e) => {
+    if (!dragging) return;
+    const pt = e.touches ? e.touches[0] : e;
+    const maxX = Math.max(80, window.innerWidth * 0.35);
+    const maxY = Math.max(80, window.innerHeight * 0.3);
+    currentX = Math.max(-maxX, Math.min(maxX, pt.clientX - startX));
+    currentY = Math.max(-maxY, Math.min(maxY, pt.clientY - startY));
+    sheet.style.setProperty("--drag-x", `${currentX}px`);
+    sheet.style.setProperty("--drag-y", `${currentY}px`);
+  };
+  const onUp = () => { dragging = false; };
+
+  handle.onmousedown = onDown;
+  window.addEventListener("mousemove", onMove);
+  window.addEventListener("mouseup", onUp, { once: true });
+  handle.addEventListener("touchstart", onDown, { passive: true });
+  window.addEventListener("touchmove", onMove, { passive: true });
+  window.addEventListener("touchend", onUp, { once: true });
 }
 
 function closeDrawer() { $("drawer").classList.remove("open"); $("drawerBackdrop").classList.remove("open"); }
@@ -244,34 +300,151 @@ function recordRecentPlaylist(id) {
 function renderRecentPlaylists() {
   const grid = $("recentPlaylistsGrid");
   grid.innerHTML = "";
-  const recents = recentPlaylistIds.map((id) => playlists.find((p) => p.id === id)).filter(Boolean).slice(0, 6);
-  if (!recents.length) {
-    grid.innerHTML = `<div style="grid-column:1/-1;font-size:0.84rem;color:var(--muted);">Abre una playlist para verla aquí.</div>`;
+
+  const entries = recentPlaylistIds
+    .map((id) => {
+      if (id === LIKED_PLAYLIST_ID) return { id: LIKED_PLAYLIST_ID, name: "Canciones que te gustan", isLiked: true };
+      const pl = playlists.find((p) => p.id === id);
+      return pl ? { ...pl, isLiked: false } : null;
+    })
+    .filter(Boolean)
+    .slice(0, 6);
+
+  if (!entries.length && favorites.length) {
+    entries.push({ id: LIKED_PLAYLIST_ID, name: "Canciones que te gustan", isLiked: true });
+  }
+
+  if (!entries.length) {
+    grid.innerHTML = `<div style="grid-column:1/-1;font-size:0.84rem;color:var(--muted);">Abre una playlist o añade favoritos para verlos aquí.</div>`;
     return;
   }
-  recents.forEach((pl) => {
-    const cover = getPlaylistCover(pl);
-    const thumbHtml = cover.type === "img" ? `<img src="${cover.src}" alt="" />` : MUSIC_NOTE_SVG;
+
+  entries.forEach((item) => {
     const card = document.createElement("div");
     card.className = "recent-pl-card";
-    card.innerHTML = `<div class="recent-pl-thumb">${thumbHtml}</div><div class="recent-pl-name">${escapeHtml(pl.name)}</div>`;
-    card.onclick = () => { switchTab("library"); openPlaylistDetail(pl.id); };
+    let thumbHtml = MUSIC_NOTE_SVG;
+    if (item.isLiked) thumbHtml = HEART_SVG;
+    else {
+      const cover = getPlaylistCover(item);
+      if (cover.type === "img") thumbHtml = `<img src="${cover.src}" alt="" />`;
+    }
+    card.innerHTML = `<div class="recent-pl-thumb">${thumbHtml}</div><div class="recent-pl-name">${escapeHtml(item.name)}</div>`;
+    card.onclick = () => {
+      switchTab("library");
+      if (item.isLiked) openLikedDetail();
+      else openPlaylistDetail(item.id);
+    };
     grid.appendChild(card);
   });
 }
 
+function openAddToPlaylistsSheet(trackId) {
+  const track = allTracks.find((t) => t.id === trackId);
+  const title = trackMetaCache[trackId]?.title || track?.name.replace(/\.[^/.]+$/, "") || "Canción";
+
+  const selected = new Set(favorites);
+  if (!selected.has(trackId)) selected.add(trackId);
+  const selectedPlaylists = new Set(
+    playlists.filter((pl) => pl.tracks.includes(trackId)).map((pl) => pl.id)
+  );
+
+  openSheet(`
+    <div id="multiSelectList"></div>
+    <div class="sheet-footer">
+      <button type="button" class="btn-ghost" id="cancelMultiBtn">Cancelar</button>
+      <button type="button" class="btn-accent" id="confirmMultiBtn">Listo</button>
+    </div>
+  `, { title: "Guardar en playlists", subtitle: title });
+
+  const listEl = $("multiSelectList");
+
+  const likedRow = document.createElement("div");
+  const isLikedChecked = selected.has(trackId);
+  likedRow.className = "picker-row" + (isLikedChecked ? " checked" : "");
+  likedRow.dataset.checked = isLikedChecked ? "1" : "0";
+  likedRow.innerHTML = `
+    <div class="picker-thumb">${HEART_SVG}</div>
+    <div style="min-width:0;flex:1;">
+      <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Canciones que te gustan</div>
+      <div style="font-size:0.75rem;color:var(--muted);">${formatTrackCount(favorites.length)}</div>
+    </div>
+    <div class="check-square">${isLikedChecked ? "✓" : ""}</div>
+  `;
+  likedRow.onclick = () => {
+    const next = !(likedRow.dataset.checked === "1");
+    likedRow.dataset.checked = next ? "1" : "0";
+    likedRow.classList.toggle("checked", next);
+    likedRow.querySelector(".check-square").textContent = next ? "✓" : "";
+  };
+  listEl.appendChild(likedRow);
+
+  playlists.forEach((pl) => {
+    const checked = selectedPlaylists.has(pl.id);
+    const cover = getPlaylistCover(pl);
+    const thumbHtml = cover.type === "img" ? `<img src="${cover.src}" alt="" />` : MUSIC_NOTE_SVG;
+
+    const row = document.createElement("div");
+    row.className = "picker-row" + (checked ? " checked" : "");
+    row.dataset.id = pl.id;
+    row.dataset.checked = checked ? "1" : "0";
+    row.innerHTML = `
+      <div class="picker-thumb">${thumbHtml}</div>
+      <div style="min-width:0;flex:1;">
+        <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(pl.name)}</div>
+        <div style="font-size:0.75rem;color:var(--muted);">${formatTrackCount(pl.tracks.length)}</div>
+      </div>
+      <div class="check-square">${checked ? "✓" : ""}</div>
+    `;
+    row.onclick = () => {
+      const next = !(row.dataset.checked === "1");
+      row.dataset.checked = next ? "1" : "0";
+      row.classList.toggle("checked", next);
+      row.querySelector(".check-square").textContent = next ? "✓" : "";
+    };
+    listEl.appendChild(row);
+  });
+
+  $("cancelMultiBtn").onclick = closeSheet;
+  $("confirmMultiBtn").onclick = () => {
+    const wantLiked = likedRow.dataset.checked === "1";
+    favorites = wantLiked
+      ? Array.from(new Set([...favorites, trackId]))
+      : favorites.filter((id) => id !== trackId);
+    saveJson(STORAGE_FAVS_KEY, favorites);
+    if (wantLiked) recordRecentPlaylist(LIKED_PLAYLIST_ID);
+
+    listEl.querySelectorAll(".picker-row[data-id]").forEach((row) => {
+      const pl = playlists.find((p) => p.id === row.dataset.id);
+      if (!pl) return;
+      const wantInPl = row.dataset.checked === "1";
+      if (wantInPl && !pl.tracks.includes(trackId)) pl.tracks.push(trackId);
+      if (!wantInPl) pl.tracks = pl.tracks.filter((id) => id !== trackId);
+    });
+    saveJson(STORAGE_PLAYLISTS_KEY, playlists);
+
+    updateFavButtons();
+    updateLikedCount();
+    refreshAllTrackLists();
+    renderLibraryPlaylists();
+    renderRecentPlaylists();
+    if (currentPlaylistId) renderPlaylistDetail(currentPlaylistId);
+    closeSheet();
+  };
+}
+
 function openCreatePlaylistSheet() {
-  const sheet = $("sheetContent");
-  sheet.innerHTML = `
-    <div style="font-weight:700;margin-bottom:10px;">Nueva playlist</div>
+  openSheet(`
     <input type="text" class="field" id="sheetPlaylistName" placeholder="Nombre de la playlist" />
     <input type="text" class="field" id="sheetPlaylistDesc" placeholder="Descripción (opcional)" />
     <label style="display:block;font-size:0.84rem;color:var(--muted);margin-bottom:6px;">Imagen de portada (opcional)</label>
     <input type="file" class="field" id="sheetPlaylistCover" accept="image/*" />
-    <button type="button" class="btn-accent" id="sheetSavePlaylistBtn" style="width:100%;">Crear playlist</button>
-  `;
-  $("sheetBackdrop").classList.add("open");
+    <div class="sheet-footer">
+      <button type="button" class="btn-ghost" id="cancelCreatePlBtn">Cancelar</button>
+      <button type="button" class="btn-accent" id="sheetSavePlaylistBtn">Crear</button>
+    </div>
+  `, { title: "Nueva playlist" });
 
+  $("cancelCreatePlBtn").onclick = closeSheet;
   $("sheetSavePlaylistBtn").onclick = async () => {
     const name = $("sheetPlaylistName").value.trim();
     if (!name) return;
@@ -282,7 +455,7 @@ function openCreatePlaylistSheet() {
     playlists.push({ id, name, description, cover, tracks: [] });
     saveJson(STORAGE_PLAYLISTS_KEY, playlists);
     renderLibraryPlaylists();
-    $("sheetBackdrop").classList.remove("open");
+    closeSheet();
     openPlaylistDetail(id);
   };
 }
@@ -290,14 +463,16 @@ function openCreatePlaylistSheet() {
 function openEditPlaylistSheet(id) {
   const pl = playlists.find((p) => p.id === id);
   if (!pl) return;
-  const sheet = $("sheetContent");
-  sheet.innerHTML = `
-    <div style="font-weight:700;margin-bottom:10px;">Editar playlist</div>
+  openSheet(`
     <input type="text" class="field" id="editPlName" value="${escapeHtml(pl.name)}" placeholder="Nombre" />
     <input type="text" class="field" id="editPlDesc" value="${escapeHtml(pl.description || "")}" placeholder="Descripción" />
-    <button type="button" class="btn-accent" id="savePlEditBtn" style="width:100%;">Guardar cambios</button>
-  `;
-  $("sheetBackdrop").classList.add("open");
+    <div class="sheet-footer">
+      <button type="button" class="btn-ghost" id="cancelEditPlBtn">Cancelar</button>
+      <button type="button" class="btn-accent" id="savePlEditBtn">Listo</button>
+    </div>
+  `, { title: "Editar playlist" });
+
+  $("cancelEditPlBtn").onclick = closeSheet;
   $("savePlEditBtn").onclick = () => {
     const name = $("editPlName").value.trim();
     if (name) pl.name = name;
@@ -306,15 +481,15 @@ function openEditPlaylistSheet(id) {
     renderPlaylistDetail(pl.id);
     renderLibraryPlaylists();
     renderRecentPlaylists();
-    $("sheetBackdrop").classList.remove("open");
+    closeSheet();
   };
 }
 
 function openPlaylistOptionsSheet(id) {
   const pl = playlists.find((p) => p.id === id);
   if (!pl) return;
-  const sheet = $("sheetContent");
-  sheet.innerHTML = `<div style="font-weight:700;margin-bottom:10px;">${escapeHtml(pl.name)}</div>`;
+  openSheet(`<div id="plOptsList"></div>`, { title: pl.name });
+  const wrap = $("plOptsList");
 
   const addBtn = document.createElement("button");
   addBtn.className = "sheet-option";
@@ -329,7 +504,7 @@ function openPlaylistOptionsSheet(id) {
   const photoBtn = document.createElement("button");
   photoBtn.className = "sheet-option";
   photoBtn.innerHTML = `<span>${pl.cover ? "Cambiar foto" : "Elegir foto"}</span><span>🖼</span>`;
-  photoBtn.onclick = () => { $("sheetBackdrop").classList.remove("open"); $("plCoverFileInput").click(); };
+  photoBtn.onclick = () => { closeSheet(); $("plCoverFileInput").click(); };
 
   const clearCoverBtn = document.createElement("button");
   clearCoverBtn.className = "sheet-option";
@@ -340,69 +515,72 @@ function openPlaylistOptionsSheet(id) {
     renderPlaylistDetail(id);
     renderLibraryPlaylists();
     renderRecentPlaylists();
-    $("sheetBackdrop").classList.remove("open");
+    closeSheet();
   };
 
-  sheet.append(addBtn, editBtn, photoBtn, clearCoverBtn);
-  $("sheetBackdrop").classList.add("open");
+  wrap.append(addBtn, editBtn, photoBtn, clearCoverBtn);
 }
 
 function openAddTracksPicker(playlistId) {
   const pl = playlists.find((p) => p.id === playlistId);
   if (!pl) return;
-  const sheet = $("sheetContent");
-  sheet.innerHTML = `
-    <div style="font-weight:700;margin-bottom:8px;">Añadir a ${escapeHtml(pl.name)}</div>
+  const draftTracks = new Set(pl.tracks);
+  openSheet(`
     <input type="text" class="field" id="pickerSearch" placeholder="Buscar por canción, artista o álbum..." />
     <div id="pickerList"></div>
-  `;
-  $("sheetBackdrop").classList.add("open");
+    <div class="sheet-footer">
+      <button type="button" class="btn-ghost" id="cancelPickerBtn">Cancelar</button>
+      <button type="button" class="btn-accent" id="savePickerBtn">Listo</button>
+    </div>
+  `, { title: `Añadir a ${pl.name}` });
 
   const renderPicker = (q = "") => {
     const query = q.toLowerCase().trim();
     const pickerList = $("pickerList");
     pickerList.innerHTML = "";
 
-    const matches = allTracks.filter((t) => {
-      const meta = trackMetaCache[t.id] || {};
-      const hay = `${t.name} ${meta.title || ""} ${meta.artist || ""} ${meta.album || ""}`.toLowerCase();
-      return !query || hay.includes(query);
-    });
-
-    matches.forEach((track) => {
-      const checked = pl.tracks.includes(track.id);
-      const meta = trackMetaCache[track.id] || {};
-      const row = document.createElement("div");
-      row.className = "picker-row" + (checked ? " checked" : "");
-      row.innerHTML = `
-        <div style="min-width:0;flex:1;">
-          <div style="font-size:0.92rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(meta.title || track.name.replace(/\.[^/.]+$/, ""))}</div>
-          <div style="font-size:0.76rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(meta.artist || "Biblioteca Drive")}</div>
-        </div>
-        <div class="tick-box">${checked ? "✓" : ""}</div>
-      `;
-      row.onclick = () => {
-        if (pl.tracks.includes(track.id)) {
-          pl.tracks = pl.tracks.filter((x) => x !== track.id);
-        } else {
-          pl.tracks.push(track.id);
-        }
-        saveJson(STORAGE_PLAYLISTS_KEY, playlists);
-        renderPicker($("pickerSearch").value);
-        renderPlaylistDetail(pl.id);
-        renderLibraryPlaylists();
-        renderRecentPlaylists();
-      };
-      pickerList.appendChild(row);
-    });
+    allTracks
+      .filter((t) => {
+        const meta = trackMetaCache[t.id] || {};
+        const hay = `${t.name} ${meta.title || ""} ${meta.artist || ""} ${meta.album || ""}`.toLowerCase();
+        return !query || hay.includes(query);
+      })
+      .forEach((track) => {
+        const checked = draftTracks.has(track.id);
+        const meta = trackMetaCache[track.id] || {};
+        const row = document.createElement("div");
+        row.className = "picker-row" + (checked ? " checked" : "");
+        row.innerHTML = `
+          <div style="min-width:0;flex:1;">
+            <div style="font-size:0.92rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(meta.title || track.name.replace(/\.[^/.]+$/, ""))}</div>
+            <div style="font-size:0.76rem;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(meta.artist || "Biblioteca Drive")}</div>
+          </div>
+          <div class="check-square">${checked ? "✓" : ""}</div>
+        `;
+        row.onclick = () => {
+          if (draftTracks.has(track.id)) draftTracks.delete(track.id);
+          else draftTracks.add(track.id);
+          renderPicker($("pickerSearch").value);
+        };
+        pickerList.appendChild(row);
+      });
   };
 
   renderPicker("");
   $("pickerSearch").oninput = (e) => renderPicker(e.target.value);
+  $("cancelPickerBtn").onclick = closeSheet;
+  $("savePickerBtn").onclick = () => {
+    pl.tracks = Array.from(draftTracks);
+    saveJson(STORAGE_PLAYLISTS_KEY, playlists);
+    renderPlaylistDetail(pl.id);
+    renderLibraryPlaylists();
+    renderRecentPlaylists();
+    closeSheet();
+  };
 }
 
 function updateLikedCount() {
-  $("likedCountSub").textContent = `${favorites.length} ${favorites.length === 1 ? "canción" : "canciones"}`;
+  $("likedCountSub").textContent = formatTrackCount(favorites.length);
 }
 
 function renderLibraryPlaylists() {
@@ -417,7 +595,7 @@ function renderLibraryPlaylists() {
       <div class="library-thumb">${thumbHtml}</div>
       <div class="library-meta">
         <div class="library-title">${escapeHtml(pl.name)}</div>
-        <div class="library-sub">${pl.tracks.length} canciones</div>
+        <div class="library-sub">${formatTrackCount(pl.tracks.length)}</div>
       </div>
     `;
     row.onclick = () => openPlaylistDetail(pl.id);
@@ -439,13 +617,14 @@ function openPlaylistDetail(id) {
 
 function openLikedDetail() {
   currentPlaylistId = null;
+  recordRecentPlaylist(LIKED_PLAYLIST_ID);
   $("libraryMenu").style.display = "none";
   $("playlistDetail").style.display = "block";
   $("plTopbarActions").style.display = "none";
   $("plHeroBtns").style.display = "none";
-  $("plHeroCover").innerHTML = `<svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>`;
+  $("plHeroCover").innerHTML = HEART_SVG;
   $("plHeroTitle").textContent = "Canciones que te gustan";
-  $("plHeroDesc").textContent = `${favorites.length} canciones`;
+  $("plHeroDesc").textContent = formatTrackCount(favorites.length);
   const tracks = allTracks.filter((t) => favorites.includes(t.id));
   renderTrackList($("playlistTracksList"), tracks, tracks);
 }
@@ -456,46 +635,10 @@ function renderPlaylistDetail(id) {
   const cover = getPlaylistCover(pl);
   $("plHeroCover").innerHTML = cover.type === "img" ? `<img src="${cover.src}" alt="" />` : MUSIC_NOTE_SVG;
   $("plHeroTitle").textContent = pl.name;
-  $("plHeroDesc").textContent = pl.description || `${pl.tracks.length} canciones`;
+  $("plHeroDesc").textContent = pl.description || formatTrackCount(pl.tracks.length);
   $("plCoverBtnLabel").textContent = pl.cover ? "Cambiar foto" : "Elegir foto";
   const tracks = pl.tracks.map((tid) => allTracks.find((t) => t.id === tid)).filter(Boolean);
   renderTrackList($("playlistTracksList"), tracks, tracks, { playlistId: pl.id });
-}
-
-function openMoreOptionsSheet() {
-  if (!currentTrackId) return;
-  const sheet = $("sheetContent");
-  const isFav = favorites.includes(currentTrackId);
-  sheet.innerHTML = `<div style="font-weight:700;margin-bottom:10px;">Opciones de pista</div>`;
-
-  const favOpt = document.createElement("button");
-  favOpt.className = "sheet-option";
-  favOpt.innerHTML = `<span>${isFav ? "Quitar de Canciones que te gustan" : "Añadir a Canciones que te gustan"}</span><span>♥</span>`;
-  favOpt.onclick = () => { toggleFavorite(currentTrackId); $("sheetBackdrop").classList.remove("open"); };
-  sheet.appendChild(favOpt);
-
-  if (playlists.length) {
-    const label = document.createElement("div");
-    label.style = "font-size:0.82rem;color:var(--muted);margin:10px 0 6px;";
-    label.textContent = "Añadir a playlist:";
-    sheet.appendChild(label);
-
-    playlists.forEach((pl) => {
-      const exists = pl.tracks.includes(currentTrackId);
-      const btn = document.createElement("button");
-      btn.className = "sheet-option";
-      btn.innerHTML = `<span>${escapeHtml(pl.name)}</span><span>${exists ? "✓" : "+"}</span>`;
-      btn.onclick = () => {
-        if (!exists) pl.tracks.push(currentTrackId);
-        saveJson(STORAGE_PLAYLISTS_KEY, playlists);
-        renderLibraryPlaylists();
-        if (currentPlaylistId === pl.id) renderPlaylistDetail(pl.id);
-        $("sheetBackdrop").classList.remove("open");
-      };
-      sheet.appendChild(btn);
-    });
-  }
-  $("sheetBackdrop").classList.add("open");
 }
 
 function setupVoiceSearch() {
@@ -595,14 +738,18 @@ async function loadTracks() {
   allTracks = (data.files || []).sort((a, b) => a.name.localeCompare(b.name));
   recentUploads = [...allTracks].sort((a, b) => (b.createdTime || "").localeCompare(a.createdTime || ""));
   activeQueue = [...allTracks];
-  $("status").textContent = `${allTracks.length} canciones en tu biblioteca`;
+  $("status").textContent = formatTrackCount(allTracks.length) + " en tu biblioteca";
 
-  renderTrackList($("recentUploadsList"), recentUploads, recentUploads);
-  renderTrackList($("radioTrackList"), allTracks, allTracks);
-  renderSearchResults($("searchInput").value);
+  refreshAllTrackLists();
   renderLibraryPlaylists();
   renderRecentPlaylists();
   updateLikedCount();
+}
+
+function refreshAllTrackLists() {
+  renderTrackList($("recentUploadsList"), recentUploads, recentUploads);
+  renderTrackList($("radioTrackList"), activeQueue.length ? activeQueue : allTracks, activeQueue.length ? activeQueue : allTracks);
+  renderSearchResults($("searchInput").value);
 }
 
 function renderTrackList(container, list, queueSource, opts = {}) {
@@ -640,22 +787,13 @@ function renderTrackList(container, list, queueSource, opts = {}) {
       const isFav = favorites.includes(track.id);
       actionBtn.className = "fav-quick" + (isFav ? " active" : "");
       actionBtn.textContent = isFav ? "♥" : "+";
-      actionBtn.onclick = (e) => { e.stopPropagation(); toggleFavorite(track.id); };
+      actionBtn.onclick = (e) => { e.stopPropagation(); openAddToPlaylistsSheet(track.id); };
     }
 
     li.append(idx, metaDiv, actionBtn);
     li.onclick = () => { activeQueue = queueSource; playTrackById(track.id); };
     container.appendChild(li);
   });
-}
-
-function toggleFavorite(trackId) {
-  favorites = favorites.includes(trackId) ? favorites.filter((id) => id !== trackId) : [...favorites, trackId];
-  saveJson(STORAGE_FAVS_KEY, favorites);
-  updateFavButtons();
-  updateLikedCount();
-  renderTrackList($("recentUploadsList"), recentUploads, recentUploads);
-  renderSearchResults($("searchInput").value);
 }
 
 function updateFavButtons() {
@@ -737,7 +875,7 @@ async function playTrackById(id) {
   updateFavButtons();
   const fallback = track.name.replace(/\.[^/.]+$/, "");
   updateMetadataUI(fallback, "Cargando...", "", DEFAULT_COVER);
-  renderTrackList($("recentUploadsList"), recentUploads, recentUploads);
+  refreshAllTrackLists();
 
   try {
     const res = await fetch(`https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`, {
