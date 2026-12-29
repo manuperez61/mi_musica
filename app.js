@@ -2,6 +2,7 @@ const CLIENT_ID = "978823119683-78rs1b7f1vne1acp3feg67qa4adrvtck.apps.googleuser
 const FOLDER_ID = "1xAAs-wg-8PIWoFi7UVnXCdncJI1ABnZJ";
 const SCOPES = "https://www.googleapis.com/auth/drive.readonly";
 
+const STORAGE_META_CACHE_KEY = "mimusica_track_meta_v1";
 const STORAGE_TOKEN_KEY = "mimusica_gd_token";
 const STORAGE_EXP_KEY = "mimusica_gd_exp";
 const STORAGE_THEME_KEY = "mimusica_theme";
@@ -59,6 +60,7 @@ let eqState = loadJson(STORAGE_EQ_KEY, { enabled: false, preset: "flat", gains: 
 
 let audioCtx = null, mediaSource = null, eqFilters = [];
 let speechRecognition = null;
+let ripplesBound = false;
 
 const $ = (id) => document.getElementById(id);
 const audio = $("audio");
@@ -116,6 +118,8 @@ window.onload = async () => {
 };
 
 function bindEvents() {
+  bindPressRipples();
+
   $("loginBtn").onclick = () => tokenClient?.requestAccessToken({ prompt: "" });
   $("clearSessionBtn").onclick = () => { clearSavedToken(); $("loginBtn").style.display = "inline-block"; $("status").textContent = "Sesión cerrada."; };
 
@@ -197,6 +201,29 @@ function bindEvents() {
   $("seekBar").oninput = () => {
     if (!isNaN(audio.duration) && audio.duration > 0) audio.currentTime = ($("seekBar").value / 100) * audio.duration;
   };
+}
+
+function bindPressRipples() {
+  if (ripplesBound) return;
+  ripplesBound = true;
+  const selector = ".icon-btn, .fav-quick, .pill-btn, .tab-btn, .btn-accent, .btn-ghost, .sheet-option";
+  document.addEventListener("pointerdown", (e) => {
+    const target = e.target.closest(selector);
+    if (!target) return;
+
+    const rect = target.getBoundingClientRect();
+    const x = e.clientX ? e.clientX - rect.left : rect.width / 2;
+    const y = e.clientY ? e.clientY - rect.top : rect.height / 2;
+
+    if (getComputedStyle(target).position === "static") target.style.position = "relative";
+
+    const ripple = document.createElement("span");
+    ripple.className = "press-ripple";
+    ripple.style.setProperty("--ripple-x", `${x}px`);
+    ripple.style.setProperty("--ripple-y", `${y}px`);
+    target.appendChild(ripple);
+    ripple.addEventListener("animationend", () => ripple.remove(), { once: true });
+  });
 }
 
 function openSheet(innerHtml, { title = "", subtitle = "" } = {}) {
@@ -906,6 +933,7 @@ async function playTrackById(id) {
           const album = t.album || "";
           trackMetaCache[track.id] = { title, artist, album, cover };
           updateMetadataUI(title, artist, album, cover);
+          refreshAllTrackLists();
           if (currentPlaylistId) renderPlaylistDetail(currentPlaylistId);
           renderLibraryPlaylists();
           renderRecentPlaylists();
@@ -913,6 +941,7 @@ async function playTrackById(id) {
         onError: () => {
           trackMetaCache[track.id] = { title: fallback, artist: "Google Drive", album: "", cover: DEFAULT_COVER };
           updateMetadataUI(fallback, "Google Drive", "", DEFAULT_COVER);
+          refreshAllTrackLists();
         },
       });
     }
