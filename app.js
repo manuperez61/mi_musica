@@ -7,10 +7,19 @@ const STORAGE_EXP_KEY = "mimusica_gd_exp";
 const STORAGE_THEME_KEY = "mimusica_theme";
 const STORAGE_FAVS_KEY = "mimusica_favorites";
 const STORAGE_PLAYLISTS_KEY = "mimusica_playlists";
+const STORAGE_RECENT_PL_KEY = "mimusica_recent_playlists";
 const STORAGE_EQ_KEY = "mimusica_eq";
 const STORAGE_AVATAR_KEY = "mimusica_avatar";
 
 const EQ_FREQS = [60, 230, 910, 3600, 14000];
+const EQ_PRESETS = {
+  flat: [0, 0, 0, 0, 0],
+  rock: [4, 1, -1, 3, 4],
+  bass: [6, 3, 0, 0, 1],
+  treble: [-1, 0, 1, 4, 6],
+  vocal: [-2, 1, 4, 3, 1],
+};
+
 const PLAY_SVG = `<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>`;
 const PAUSE_SVG = `<svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>`;
 const DEFAULT_COVER = "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(
@@ -34,14 +43,14 @@ const THEMES = [
 ];
 
 let tokenClient, accessToken = null;
-let allTracks = [], activeQueue = [];
+let allTracks = [], recentUploads = [], activeQueue = [];
 let currentTrackId = null, currentBlobUrl = null;
 let isShuffle = false, isRepeat = false;
-let activeTab = "home", viewingLiked = false;
 
 let favorites = loadJson(STORAGE_FAVS_KEY, []);
-let playlists = loadJson(STORAGE_PLAYLISTS_KEY, []); // { id, name, cover, tracks }
-let eqState = loadJson(STORAGE_EQ_KEY, { enabled: false, gains: [0, 0, 0, 0, 0] });
+let playlists = loadJson(STORAGE_PLAYLISTS_KEY, []);
+let recentPlaylistIds = loadJson(STORAGE_RECENT_PL_KEY, []);
+let eqState = loadJson(STORAGE_EQ_KEY, { enabled: false, preset: "flat", gains: [0, 0, 0, 0, 0] });
 
 let audioCtx = null, mediaSource = null, eqFilters = [];
 let speechRecognition = null;
@@ -69,6 +78,7 @@ window.onload = async () => {
   renderThemePalette();
   applyTheme(localStorage.getItem(STORAGE_THEME_KEY) || "green-spotify");
   renderEqUI();
+  renderRecentPlaylists();
   renderLibraryPlaylists();
   updateLikedCount();
 
@@ -105,6 +115,10 @@ function bindEvents() {
   $("avatarBtn").onclick = () => { $("drawer").classList.add("open"); $("drawerBackdrop").classList.add("open"); };
   $("drawerBackdrop").onclick = closeDrawer;
 
+  // Acordeones plegables en Drawer
+  $("themesAccordionBtn").onclick = () => $("themesAccordion").classList.toggle("open");
+  $("eqAccordionBtn").onclick = () => $("eqAccordion").classList.toggle("open");
+
   $("avatarFileInput").onchange = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -114,16 +128,13 @@ function bindEvents() {
     $("drawerAvatarImg").src = dataUrl;
   };
 
-  // Tabs inferiores
-  document.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.onclick = () => switchTab(btn.dataset.tab);
-  });
+  // Tabs (4 secciones)
+  document.querySelectorAll(".tab-btn").forEach((btn) => btn.onclick = () => switchTab(btn.dataset.tab));
 
   // Biblioteca
   $("openCreatePlaylistRow").onclick = openCreatePlaylistSheet;
   $("openLikedRow").onclick = () => openTracksDetail("Canciones que te gustan", allTracks.filter((t) => favorites.includes(t.id)));
   $("backToLibraryBtn").onclick = () => {
-    viewingLiked = false;
     $("playlistDetail").style.display = "none";
     $("libraryMenu").style.display = "block";
   };
@@ -132,16 +143,10 @@ function bindEvents() {
   $("searchInput").oninput = () => renderSearchResults($("searchInput").value);
   setupVoiceSearch();
 
-  // Radio
-  $("startRadioBtn").onclick = () => {
-    if (!allTracks.length) return;
-    isShuffle = true;
-    $("shuffleBtn").classList.add("active");
-    activeQueue = [...allTracks];
-    playTrackById(allTracks[Math.floor(Math.random() * allTracks.length)].id);
-  };
+  // Radio aleatoria
+  $("startRadioBtn").onclick = startRandomRadio;
 
-  // Mini-barra y reproductor completo
+  // Mini-barra y reproductor
   $("miniPlayer").onclick = () => $("fullPlayer").classList.add("open");
   $("closePlayerBtn").onclick = () => $("fullPlayer").classList.remove("open");
   $("miniPrevBtn").onclick = (e) => { e.stopPropagation(); playPrev(); };
@@ -178,12 +183,12 @@ function bindEvents() {
 function closeDrawer() { $("drawer").classList.remove("open"); $("drawerBackdrop").classList.remove("open"); }
 
 function switchTab(tab) {
-  activeTab = tab;
-  const titles = { home: "Inicio", new: "Novedades", radio: "Radio", library: "Biblioteca", search: "Buscar" };
+  const titles = { home: "Inicio", radio: "Radio", library: "Biblioteca", search: "Buscar" };
   $("viewTitle").textContent = titles[tab] || "Inicio";
   document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   document.querySelectorAll(".section").forEach((s) => s.classList.toggle("active", s.id === `view-${tab}`));
   $("searchBox").classList.toggle("visible", tab === "search");
+  if (tab === "home") renderRecentPlaylists();
   if (tab === "library") {
     $("playlistDetail").style.display = "none";
     $("libraryMenu").style.display = "block";
@@ -191,6 +196,50 @@ function switchTab(tab) {
     updateLikedCount();
   }
   if (tab === "search") renderSearchResults($("searchInput").value);
+}
+
+function startRandomRadio() {
+  if (!allTracks.length) return;
+  isShuffle = true;
+  $("shuffleBtn").classList.add("active");
+  activeQueue = [...allTracks].sort(() => Math.random() - 0.5);
+  renderTrackList($("radioTrackList"), activeQueue, activeQueue);
+  playTrackById(activeQueue[0].id);
+}
+
+function recordRecentPlaylist(id) {
+  recentPlaylistIds = [id, ...recentPlaylistIds.filter((x) => x !== id)].slice(0, 6);
+  saveJson(STORAGE_RECENT_PL_KEY, recentPlaylistIds);
+  renderRecentPlaylists();
+}
+
+function renderRecentPlaylists() {
+  const grid = $("recentPlaylistsGrid");
+  grid.innerHTML = "";
+  const recents = recentPlaylistIds
+    .map((id) => playlists.find((p) => p.id === id))
+    .filter(Boolean)
+    .slice(0, 6);
+
+  if (!recents.length) {
+    grid.innerHTML = `<div style="grid-column:1/-1;font-size:0.84rem;color:var(--muted);">Abre una playlist para verla aquí.</div>`;
+    return;
+  }
+
+  recents.forEach((pl) => {
+    const card = document.createElement("div");
+    card.className = "recent-pl-card";
+    const thumb = pl.cover
+      ? `<img src="${pl.cover}" alt="" />`
+      : `<span style="font-weight:700;">♪</span>`;
+    card.innerHTML = `<div class="recent-pl-thumb">${thumb}</div><div class="recent-pl-name">${escapeHtml(pl.name)}</div>`;
+    card.onclick = () => {
+      switchTab("library");
+      const tracks = pl.tracks.map((id) => allTracks.find((t) => t.id === id)).filter(Boolean);
+      openTracksDetail(pl.id, pl.name, tracks);
+    };
+    grid.appendChild(card);
+  });
 }
 
 function setupVoiceSearch() {
@@ -205,12 +254,7 @@ function setupVoiceSearch() {
   };
   speechRecognition.onend = () => $("micBtn").classList.remove("listening");
   $("micBtn").onclick = () => {
-    try {
-      $("micBtn").classList.add("listening");
-      speechRecognition.start();
-    } catch (_) {
-      $("micBtn").classList.remove("listening");
-    }
+    try { $("micBtn").classList.add("listening"); speechRecognition.start(); } catch (_) { $("micBtn").classList.remove("listening"); }
   };
 }
 
@@ -236,7 +280,8 @@ function openCreatePlaylistSheet() {
     if (!name) return;
     const file = $("sheetPlaylistCover").files?.[0];
     const cover = file ? await fileToCompressedDataUrl(file, 300) : "";
-    playlists.push({ id: String(Date.now()), name, cover, tracks: [] });
+    const id = String(Date.now());
+    playlists.push({ id, name, cover, tracks: [] });
     saveJson(STORAGE_PLAYLISTS_KEY, playlists);
     renderLibraryPlaylists();
     $("sheetBackdrop").classList.remove("open");
@@ -265,14 +310,14 @@ function renderLibraryPlaylists() {
     `;
     row.onclick = () => {
       const tracks = pl.tracks.map((id) => allTracks.find((t) => t.id === id)).filter(Boolean);
-      openTracksDetail(pl.name, tracks);
+      openTracksDetail(pl.id, pl.name, tracks);
     };
     container.appendChild(row);
   });
 }
 
-function openTracksDetail(title, tracks) {
-  viewingLiked = true;
+function openTracksDetail(playlistId, title, tracks) {
+  if (playlistId) recordRecentPlaylist(playlistId);
   $("libraryMenu").style.display = "none";
   $("playlistDetail").style.display = "block";
   $("playlistDetailTitle").textContent = title;
@@ -384,12 +429,11 @@ async function loadTracks() {
   if (res.status === 401) { clearSavedToken(); $("loginBtn").style.display = "inline-block"; $("status").textContent = "Sesión caducada."; return; }
   const data = await res.json();
   allTracks = (data.files || []).sort((a, b) => a.name.localeCompare(b.name));
+  recentUploads = [...allTracks].sort((a, b) => (b.createdTime || "").localeCompare(a.createdTime || ""));
   activeQueue = [...allTracks];
   $("status").textContent = `${allTracks.length} canciones en tu biblioteca`;
 
-  renderTrackList($("homeTrackList"), allTracks, allTracks);
-  const recent = [...allTracks].sort((a, b) => (b.createdTime || "").localeCompare(a.createdTime || ""));
-  renderTrackList($("newTrackList"), recent, recent);
+  renderTrackList($("recentUploadsList"), recentUploads, recentUploads);
   renderTrackList($("radioTrackList"), allTracks, allTracks);
   renderSearchResults($("searchInput").value);
   updateLikedCount();
@@ -426,7 +470,7 @@ function toggleFavorite(trackId) {
   saveJson(STORAGE_FAVS_KEY, favorites);
   updateFavButtons();
   updateLikedCount();
-  renderTrackList($("homeTrackList"), allTracks, allTracks);
+  renderTrackList($("recentUploadsList"), recentUploads, recentUploads);
   renderSearchResults($("searchInput").value);
 }
 
@@ -438,7 +482,24 @@ function updateFavButtons() {
 
 function renderEqUI() {
   $("eqEnabled").checked = !!eqState.enabled;
-  $("eqEnabled").onchange = () => { eqState.enabled = $("eqEnabled").checked; saveJson(STORAGE_EQ_KEY, eqState); setupEqAudio(); };
+  $("eqPresetSelect").value = EQ_PRESETS[eqState.preset] ? eqState.preset : "custom";
+
+  $("eqEnabled").onchange = () => {
+    eqState.enabled = $("eqEnabled").checked;
+    saveJson(STORAGE_EQ_KEY, eqState);
+    setupEqAudio();
+  };
+
+  $("eqPresetSelect").onchange = () => {
+    const key = $("eqPresetSelect").value;
+    if (!EQ_PRESETS[key]) return;
+    eqState.preset = key;
+    eqState.gains = [...EQ_PRESETS[key]];
+    saveJson(STORAGE_EQ_KEY, eqState);
+    renderEqUI();
+    setupEqAudio();
+  };
+
   const bandsEl = $("eqBands");
   bandsEl.innerHTML = "";
   EQ_FREQS.forEach((freq, i) => {
@@ -450,6 +511,8 @@ function renderEqUI() {
     slider.type = "range"; slider.min = -12; slider.max = 12; slider.step = 1; slider.value = val;
     slider.oninput = () => {
       eqState.gains[i] = Number(slider.value);
+      eqState.preset = "custom";
+      $("eqPresetSelect").value = "custom";
       $(`eqVal${i}`).textContent = `${slider.value} dB`;
       saveJson(STORAGE_EQ_KEY, eqState);
       if (eqFilters[i]) eqFilters[i].gain.value = eqState.enabled ? eqState.gains[i] : 0;
@@ -457,7 +520,14 @@ function renderEqUI() {
     wrap.appendChild(slider);
     bandsEl.appendChild(wrap);
   });
-  $("eqResetBtn").onclick = () => { eqState.gains = [0, 0, 0, 0, 0]; saveJson(STORAGE_EQ_KEY, eqState); renderEqUI(); setupEqAudio(); };
+
+  $("eqResetBtn").onclick = () => {
+    eqState.preset = "flat";
+    eqState.gains = [...EQ_PRESETS.flat];
+    saveJson(STORAGE_EQ_KEY, eqState);
+    renderEqUI();
+    setupEqAudio();
+  };
 }
 
 function setupEqAudio() {
@@ -497,7 +567,7 @@ async function playTrackById(id) {
   updateFavButtons();
   const fallback = track.name.replace(/\.[^/.]+$/, "");
   updateMetadataUI(fallback, "Cargando...", "", DEFAULT_COVER);
-  renderTrackList($("homeTrackList"), allTracks, allTracks);
+  renderTrackList($("recentUploadsList"), recentUploads, recentUploads);
 
   try {
     const res = await fetch(`https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`, {

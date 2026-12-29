@@ -74,7 +74,6 @@
 
     #status { font-size: 0.8rem; color: var(--muted); margin: 4px 0 0; }
 
-    /* Buscador + micrófono */
     .search-box {
       display: none;
       margin-top: 10px;
@@ -109,7 +108,7 @@
     .mic-btn.listening { color: var(--accent); background: var(--accent-soft); }
     .mic-btn svg { width: 20px; height: 20px; fill: currentColor; }
 
-    /* Drawer lateral (abierto desde el avatar) */
+    /* Drawer lateral */
     .drawer-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 60; display: none; }
     .drawer-backdrop.open { display: block; }
     .drawer {
@@ -131,19 +130,37 @@
     .drawer-profile { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
     .drawer-profile img { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; border: 1px solid var(--border); }
 
-    .panel {
+    /* Acordeones plegables en el drawer */
+    .accordion {
       background: var(--surface-2);
       border: 1px solid var(--border);
       border-radius: 14px;
-      padding: 14px;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
+      overflow: hidden;
     }
+    .accordion-trigger {
+      width: 100%;
+      background: transparent;
+      border: none;
+      color: var(--text);
+      padding: 14px;
+      font-size: 0.96rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+    }
+    .accordion-trigger span.chev { transition: transform 0.2s ease; color: var(--muted); }
+    .accordion.open .accordion-trigger span.chev { transform: rotate(180deg); color: var(--accent); }
+    .accordion-body { display: none; padding: 0 14px 14px; }
+    .accordion.open .accordion-body { display: block; }
 
     .theme-palette {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(38px, 1fr));
       gap: 10px;
-      margin-top: 10px;
+      margin-top: 4px;
     }
     .theme-swatch-btn {
       width: 38px;
@@ -163,7 +180,53 @@
     .section { display: none; margin-top: 12px; }
     .section.active { display: block; }
 
-    /* Listado vertical estilo Apple Music en Biblioteca */
+    /* Inicio: playlists recientes + subidos recientemente */
+    .block-heading {
+      font-size: 1.05rem;
+      font-weight: 700;
+      margin: 14px 0 10px;
+      letter-spacing: -0.01em;
+    }
+    .recent-playlists-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .recent-pl-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 8px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      min-width: 0;
+    }
+    .recent-pl-card:active { background: var(--surface-hover); }
+    .recent-pl-thumb {
+      width: 44px;
+      height: 44px;
+      border-radius: 8px;
+      background: var(--surface-2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--accent);
+      overflow: hidden;
+      flex-shrink: 0;
+    }
+    .recent-pl-thumb img { width: 100%; height: 100%; object-fit: cover; }
+    .recent-pl-name {
+      font-size: 0.88rem;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Listado vertical Biblioteca */
     .library-row {
       display: flex;
       align-items: center;
@@ -221,7 +284,7 @@
     }
     .fav-quick.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 
-    /* Mini-barra flotante sobre la tab bar */
+    /* Mini-barra flotante */
     .mini-player {
       position: fixed;
       left: 10px;
@@ -248,7 +311,7 @@
     .mini-progress-track { position: absolute; left: 12px; right: 12px; bottom: 0; height: 2px; background: rgba(255,255,255,0.14); border-radius: 2px; overflow: hidden; }
     .mini-progress-fill { height: 100%; width: 0%; background: var(--accent); }
 
-    /* Barra inferior persistente (5 secciones) */
+    /* Barra inferior persistente (4 secciones) */
     .tab-bar {
       position: fixed;
       left: 0;
@@ -258,9 +321,9 @@
       backdrop-filter: blur(20px);
       -webkit-backdrop-filter: blur(20px);
       border-top: 1px solid var(--border);
-      padding: 6px 6px calc(8px + env(safe-area-inset-bottom));
+      padding: 6px 8px calc(8px + env(safe-area-inset-bottom));
       display: grid;
-      grid-template-columns: repeat(5, 1fr);
+      grid-template-columns: repeat(4, 1fr);
       z-index: 35;
     }
     .tab-btn {
@@ -271,7 +334,7 @@
       flex-direction: column;
       align-items: center;
       gap: 3px;
-      font-size: 0.68rem;
+      font-size: 0.7rem;
       cursor: pointer;
       padding: 4px 2px;
     }
@@ -312,7 +375,6 @@
     .icon-btn.play-main { background: #fff; color: #000; width: 62px; height: 62px; border-radius: 50%; }
     .icon-btn.play-main svg { width: 28px; height: 28px; }
 
-    /* Sheets / modales */
     .sheet-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.65); z-index: 120; display: none; align-items: flex-end; }
     .sheet-backdrop.open { display: flex; }
     .sheet {
@@ -329,11 +391,11 @@
     .sheet-option { width: 100%; background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 12px 14px; border-radius: 10px; margin-bottom: 8px; text-align: left; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
     .eq-band { margin-bottom: 10px; }
     .eq-head { display: flex; justify-content: space-between; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
+    .panel { background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
     audio { display: none; }
   </style>
 </head>
 <body>
-  <!-- Menú desplegable desde el avatar -->
   <div class="drawer-backdrop" id="drawerBackdrop"></div>
   <aside class="drawer" id="drawer">
     <div class="drawer-profile">
@@ -347,17 +409,39 @@
       </div>
     </div>
 
-    <div class="panel">
-      <div style="font-weight:700;">Temas</div>
-      <div class="theme-palette" id="themePalette" role="radiogroup" aria-label="Paleta de temas"></div>
+    <!-- Desplegable Temas -->
+    <div class="accordion" id="themesAccordion">
+      <button type="button" class="accordion-trigger" id="themesAccordionBtn">
+        <span>Temas</span>
+        <span class="chev">▾</span>
+      </button>
+      <div class="accordion-body">
+        <div class="theme-palette" id="themePalette" role="radiogroup" aria-label="Paleta de temas"></div>
+      </div>
     </div>
 
-    <div class="panel">
-      <label style="display:flex;align-items:center;gap:10px;font-weight:600;margin-bottom:10px;">
-        <input type="checkbox" id="eqEnabled" /> Ecualizador (Web Audio)
-      </label>
-      <div id="eqBands"></div>
-      <button type="button" class="btn-accent" id="eqResetBtn">Restablecer plano</button>
+    <!-- Desplegable Ecualizador -->
+    <div class="accordion" id="eqAccordion">
+      <button type="button" class="accordion-trigger" id="eqAccordionBtn">
+        <span>Ecualizador</span>
+        <span class="chev">▾</span>
+      </button>
+      <div class="accordion-body">
+        <label style="display:flex;align-items:center;gap:10px;font-weight:600;margin-bottom:10px;">
+          <input type="checkbox" id="eqEnabled" /> Activar ecualizador
+        </label>
+        <label style="display:block;font-size:0.8rem;color:var(--muted);margin-bottom:4px;">Preajuste</label>
+        <select class="field" id="eqPresetSelect">
+          <option value="flat">Equilibrado</option>
+          <option value="rock">Rock</option>
+          <option value="bass">Reforzar graves</option>
+          <option value="treble">Reforzar agudos</option>
+          <option value="vocal">Voz</option>
+          <option value="custom">Personalizado</option>
+        </select>
+        <div id="eqBands"></div>
+        <button type="button" class="btn-accent" id="eqResetBtn" style="width:100%;">Restablecer plano</button>
+      </div>
     </div>
 
     <button type="button" class="sheet-option" id="clearSessionBtn">Cerrar sesión de Drive</button>
@@ -384,18 +468,17 @@
 
   <main>
     <section class="section active" id="view-home">
-      <ul id="homeTrackList"></ul>
-    </section>
-
-    <section class="section" id="view-new">
-      <ul id="newTrackList"></ul>
+      <div class="block-heading">Playlists recientes</div>
+      <div class="recent-playlists-grid" id="recentPlaylistsGrid"></div>
+      <div class="block-heading">Subidos recientemente</div>
+      <ul id="recentUploadsList"></ul>
     </section>
 
     <section class="section" id="view-radio">
       <div class="panel" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
         <div>
-          <div style="font-weight:700;">Radio continua</div>
-          <div style="font-size:0.82rem;color:var(--muted);">Reproducción aleatoria sin parar de tu carpeta</div>
+          <div style="font-weight:700;">Radio aleatoria</div>
+          <div style="font-size:0.82rem;color:var(--muted);">Reproducción continua en orden aleatorio de toda tu carpeta</div>
         </div>
         <button type="button" class="btn-accent" id="startRadioBtn">Iniciar</button>
       </div>
@@ -439,7 +522,6 @@
     </section>
   </main>
 
-  <!-- Mini-barra flotante persistente -->
   <div class="mini-player" id="miniPlayer">
     <img id="miniCover" class="mini-cover" src="" alt="" />
     <div class="mini-info">
@@ -458,15 +540,10 @@
     <div class="mini-progress-track"><div class="mini-progress-fill" id="miniProgressFill"></div></div>
   </div>
 
-  <!-- Barra inferior persistente (estilo Apple Music) -->
   <nav class="tab-bar" aria-label="Secciones principales">
     <button class="tab-btn active" data-tab="home">
       <svg viewBox="0 0 24 24"><path d="M12 3 3 10v11h6v-6h6v6h6V10l-9-7z"/></svg>
       <span>Inicio</span>
-    </button>
-    <button class="tab-btn" data-tab="new">
-      <svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z"/></svg>
-      <span>Novedades</span>
     </button>
     <button class="tab-btn" data-tab="radio">
       <svg viewBox="0 0 24 24"><path d="M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm-5.66 6.34 1.41-1.41a6 6 0 0 1 0-5.86L6.34 7.66a8 8 0 0 0 0 8.68zm11.32 0a8 8 0 0 0 0-8.68l-1.41 1.41a6 6 0 0 1 0 5.86l1.41 1.41zM3.51 19.19l1.41-1.41a10 10 0 0 1 0-11.56L3.51 4.81a12 12 0 0 0 0 14.38zm16.98 0a12 12 0 0 0 0-14.38l-1.41 1.41a10 10 0 0 1 0 11.56l1.41 1.41z"/></svg>
@@ -482,7 +559,6 @@
     </button>
   </nav>
 
-  <!-- Reproductor completo -->
   <div class="full-player" id="fullPlayer">
     <div class="fp-header">
       <button class="icon-btn" id="closePlayerBtn" aria-label="Cerrar">
@@ -531,7 +607,6 @@
     </div>
   </div>
 
-  <!-- Sheet inferior para crear playlist o añadir pista -->
   <div class="sheet-backdrop" id="sheetBackdrop">
     <div class="sheet" id="sheetContent"></div>
   </div>
