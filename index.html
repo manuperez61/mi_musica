@@ -100,6 +100,29 @@
       font-size: 0.94rem;
       outline: none;
     }
+    .filter-chips {
+      display: none;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .filter-chips.visible { display: flex; }
+    .chip-btn {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chip-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
     .mic-btn {
       background: none;
       border: none;
@@ -121,7 +144,7 @@
       top: 0;
       right: 0;
       bottom: 0;
-      width: min(320px, 86vw);
+      width: min(330px, 88vw);
       background: var(--surface);
       border-left: 1px solid var(--border);
       padding: calc(18px + env(safe-area-inset-top)) 16px 28px;
@@ -160,6 +183,17 @@
     .accordion-body { display: none; padding: 0 14px 14px; }
     .accordion.open .accordion-body { display: block; }
 
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.9rem;
+    }
+    .setting-row:last-child { border-bottom: none; }
+
     .theme-palette {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(38px, 1fr));
@@ -185,7 +219,7 @@
     .section.active { display: block; }
 
     .block-heading { font-size: 1.05rem; font-weight: 700; margin: 14px 0 10px; letter-spacing: -0.01em; }
-    .recent-playlists-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 18px; }
+    .recent-playlists-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 14px; }
     .recent-pl-card {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -213,6 +247,16 @@
     .recent-pl-thumb img { width: 100%; height: 100%; object-fit: cover; }
     .recent-pl-thumb svg { width: 20px; height: 20px; fill: currentColor; }
     .recent-pl-name { font-size: 0.88rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .stats-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.88rem;
+    }
+    .stats-row:last-child { border-bottom: none; }
 
     .library-row {
       display: flex;
@@ -392,36 +436,50 @@
     .full-player {
       position: fixed;
       inset: 0;
-      background: linear-gradient(180deg, var(--accent-soft) 0%, #0a0a0a 65%);
+      background: var(--fp-bg, linear-gradient(180deg, var(--accent-soft) 0%, #0a0a0a 65%));
       z-index: 90;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
       padding: calc(16px + env(safe-area-inset-top)) 24px calc(32px + env(safe-area-inset-bottom));
       transform: translateY(100%);
-      transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+      transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), background 0.4s ease;
     }
     .full-player.open { transform: translateY(0); }
     .fp-header { display: flex; align-items: center; justify-content: space-between; max-width: 680px; width: 100%; margin: 0 auto; }
     .fp-album-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); text-align: center; flex: 1; padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .fp-cover-wrap { flex: 1; display: flex; align-items: center; justify-content: center; padding: 18px 0; }
-    .fp-cover { width: 100%; max-width: 340px; aspect-ratio: 1 / 1; border-radius: 14px; object-fit: cover; box-shadow: 0 22px 54px rgba(0,0,0,0.65); }
+    .fp-cover-wrap { flex: 1; display: flex; align-items: center; justify-content: center; padding: 14px 0; }
+    .fp-cover { width: 100%; max-width: 330px; aspect-ratio: 1 / 1; border-radius: 14px; object-fit: cover; box-shadow: 0 22px 54px rgba(0,0,0,0.65); }
     .fp-bottom { max-width: 540px; width: 100%; margin: 0 auto; }
-    .fp-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    .fp-meta-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
     .fp-title { font-size: 1.4rem; font-weight: 700; margin: 0 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .fp-subtitle { font-size: 0.95rem; color: var(--muted); margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .wave-bars {
+      display: none;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 3px;
+      height: 22px;
+      margin-bottom: 10px;
+      opacity: 0.85;
+    }
+    .wave-bars.enabled { display: flex; }
+    .wave-bar { flex: 1; height: 20%; border-radius: 999px; background: var(--accent); transition: height 0.14s ease; }
+
     .progress-row { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
     .time { font-size: 0.75rem; color: var(--muted); min-width: 36px; text-align: center; font-variant-numeric: tabular-nums; }
     input[type="range"] { -webkit-appearance: none; appearance: none; flex: 1; height: 4px; background: rgba(255,255,255,0.2); border-radius: 4px; outline: none; }
     input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #fff; cursor: pointer; }
-    .controls { display: flex; align-items: center; justify-content: space-between; max-width: 360px; width: 100%; margin: 0 auto; }
+
+    .controls { display: flex; align-items: center; justify-content: space-between; max-width: 410px; width: 100%; margin: 0 auto; gap: 4px; }
 
     .icon-btn { background: none; border: none; color: #fff; cursor: pointer; padding: 7px; display: flex; align-items: center; justify-content: center; position: relative; }
-    .icon-btn svg { width: 22px; height: 22px; fill: currentColor; }
+    .icon-btn svg { width: 21px; height: 21px; fill: currentColor; }
     .icon-btn.active { color: var(--accent); }
     .icon-btn.active::after { content: ""; position: absolute; bottom: 0; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
-    .icon-btn.play-main { background: #fff; color: #000; width: 62px; height: 62px; border-radius: 50%; }
-    .icon-btn.play-main svg { width: 28px; height: 28px; }
+    .icon-btn.play-main { background: #fff; color: #000; width: 60px; height: 60px; border-radius: 50%; flex-shrink: 0; }
+    .icon-btn.play-main svg { width: 27px; height: 27px; }
 
     .sheet-backdrop {
       position: fixed;
@@ -475,66 +533,24 @@
     .sheet-option { width: 100%; background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 12px 14px; border-radius: 10px; margin-bottom: 8px; text-align: left; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
     .sheet-footer { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
 
-    .picker-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 10px;
-      border-bottom: 1px solid var(--border);
-      cursor: pointer;
-      border-radius: 10px;
-    }
+    .queue-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px; border-bottom: 1px solid var(--border); border-radius: 8px; }
+    .queue-row.current { background: var(--accent-soft); }
+    .queue-actions { display: flex; align-items: center; gap: 4px; }
+
+    .picker-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px; border-bottom: 1px solid var(--border); cursor: pointer; border-radius: 10px; }
     .picker-row:last-child { border-bottom: none; }
     .picker-row.checked { background: var(--accent-soft); }
-    .picker-thumb {
-      width: 38px;
-      height: 38px;
-      border-radius: 8px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: var(--accent);
-      overflow: hidden;
-      flex-shrink: 0;
-    }
+    .picker-thumb { width: 38px; height: 38px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); display: flex; align-items: center; justify-content: center; color: var(--accent); overflow: hidden; flex-shrink: 0; }
     .picker-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .picker-thumb svg { width: 18px; height: 18px; fill: currentColor; }
-    .check-square {
-      width: 22px;
-      height: 22px;
-      border-radius: 6px;
-      border: 1.5px solid var(--border);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 0.85rem;
-      font-weight: 800;
-      flex-shrink: 0;
-    }
-    .picker-row.checked .check-square {
-      border-color: var(--accent);
-      background: var(--accent);
-      color: var(--accent-contrast);
-    }
+    .check-square { width: 22px; height: 22px; border-radius: 6px; border: 1.5px solid var(--border); display: flex; align-items: center; justify-content: center; font-size: 0.85rem; font-weight: 800; flex-shrink: 0; }
+    .picker-row.checked .check-square { border-color: var(--accent); background: var(--accent); color: var(--accent-contrast); }
 
     .eq-band { margin-bottom: 10px; }
     .eq-head { display: flex; justify-content: space-between; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
     .panel { background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
 
-    /* Halo suave de pulsación */
-    .icon-btn,
-    .fav-quick,
-    .pill-btn,
-    .tab-btn,
-    .btn-accent,
-    .btn-ghost,
-    .sheet-option {
-      overflow: hidden;
-    }
-
+    .icon-btn, .fav-quick, .pill-btn, .tab-btn, .btn-accent, .btn-ghost, .sheet-option, .chip-btn { overflow: hidden; }
     .press-ripple {
       position: absolute;
       left: var(--ripple-x, 50%);
@@ -548,20 +564,10 @@
       pointer-events: none;
       animation: pressRippleFade 360ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
     }
-
-    .btn-accent .press-ripple {
-      background: rgba(0, 0, 0, 0.18);
-    }
-
+    .btn-accent .press-ripple { background: rgba(0, 0, 0, 0.18); }
     @keyframes pressRippleFade {
-      0% {
-        transform: translate(-50%, -50%) scale(0.4);
-        opacity: 0.85;
-      }
-      100% {
-        transform: translate(-50%, -50%) scale(4.2);
-        opacity: 0;
-      }
+      0% { transform: translate(-50%, -50%) scale(0.4); opacity: 0.85; }
+      100% { transform: translate(-50%, -50%) scale(4.2); opacity: 0; }
     }
 
     audio { display: none; }
@@ -591,6 +597,31 @@
       </div>
     </div>
 
+    <div class="accordion" id="playbackAccordion">
+      <button type="button" class="accordion-trigger" id="playbackAccordionBtn">
+        <span>Reproducción</span>
+        <span class="chev">▾</span>
+      </button>
+      <div class="accordion-body">
+        <div class="setting-row">
+          <label for="crossfadeEnabled">Crossfade suave</label>
+          <input type="checkbox" id="crossfadeEnabled" />
+        </div>
+        <div class="eq-band" style="margin-top:10px;">
+          <div class="eq-head"><span>Intervalo crossfade</span><span id="crossfadeVal">3 s</span></div>
+          <input type="range" id="crossfadeSeconds" min="1" max="8" step="1" value="3" />
+        </div>
+        <div class="setting-row">
+          <label for="waveEnabled">Onda visual (extra CPU)</label>
+          <input type="checkbox" id="waveEnabled" />
+        </div>
+        <div class="setting-row">
+          <label for="dynamicBgEnabled">Fondo dinámico de portada</label>
+          <input type="checkbox" id="dynamicBgEnabled" />
+        </div>
+      </div>
+    </div>
+
     <div class="accordion" id="eqAccordion">
       <button type="button" class="accordion-trigger" id="eqAccordionBtn">
         <span>Ecualizador</span>
@@ -614,6 +645,22 @@
       </div>
     </div>
 
+    <div class="accordion" id="backupAccordion">
+      <button type="button" class="accordion-trigger" id="backupAccordionBtn">
+        <span>Datos y copia</span>
+        <span class="chev">▾</span>
+      </button>
+      <div class="accordion-body">
+        <button type="button" class="sheet-option" id="exportBackupBtn"><span>Exportar copia (.json)</span><span>↓</span></button>
+        <label class="sheet-option" style="cursor:pointer;">
+          <span>Importar copia (.json)</span><span>↑</span>
+          <input type="file" id="importBackupInput" accept="application/json,.json" hidden />
+        </label>
+        <button type="button" class="sheet-option" id="rescanMetaBtn"><span>Releer etiquetas ID3</span><span>↻</span></button>
+        <div id="diagInfo" style="font-size:0.78rem;color:var(--muted);margin-top:6px;"></div>
+      </div>
+    </div>
+
     <button type="button" class="sheet-option" id="clearSessionBtn">Cerrar sesión de Drive</button>
   </aside>
 
@@ -634,12 +681,27 @@
         <svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/></svg>
       </button>
     </div>
+    <div class="filter-chips" id="searchFilterChips">
+      <button type="button" class="chip-btn active" data-filter="all">Todas</button>
+      <button type="button" class="chip-btn" data-filter="favorites">Favoritas</button>
+      <button type="button" class="chip-btn" data-filter="tagged">Con artista</button>
+      <button type="button" class="chip-btn" data-filter="untagged">Sin metadatos</button>
+    </div>
   </header>
 
   <main>
     <section class="section active" id="view-home">
       <div class="block-heading">Playlists recientes</div>
       <div class="recent-playlists-grid" id="recentPlaylistsGrid"></div>
+
+      <div class="accordion" id="statsAccordion">
+        <button type="button" class="accordion-trigger" id="statsAccordionBtn">
+          <span>Estadísticas</span>
+          <span class="chev">▾</span>
+        </button>
+        <div class="accordion-body" id="statsBody"></div>
+      </div>
+
       <div class="block-heading">Subidos recientemente</div>
       <ul class="track-list" id="recentUploadsList"></ul>
     </section>
@@ -658,25 +720,13 @@
     <section class="section" id="view-library">
       <div id="libraryMenu">
         <div class="library-row" id="openCreatePlaylistRow">
-          <div class="library-thumb">
-            <svg viewBox="0 0 24 24"><path d="M19 11h-6V5h-2v6H5v2h6v6h2v-6h6z"/></svg>
-          </div>
-          <div class="library-meta">
-            <div class="library-title">Nueva playlist</div>
-            <div class="library-sub">Crear lista con título e imagen</div>
-          </div>
+          <div class="library-thumb"><svg viewBox="0 0 24 24"><path d="M19 11h-6V5h-2v6H5v2h6v6h2v-6h6z"/></svg></div>
+          <div class="library-meta"><div class="library-title">Nueva playlist</div><div class="library-sub">Crear lista con título e imagen</div></div>
         </div>
-
         <div class="library-row" id="openLikedRow">
-          <div class="library-thumb">
-            <svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
-          </div>
-          <div class="library-meta">
-            <div class="library-title">Canciones que te gustan</div>
-            <div class="library-sub" id="likedCountSub">0 canciones</div>
-          </div>
+          <div class="library-thumb"><svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></div>
+          <div class="library-meta"><div class="library-title">Canciones que te gustan</div><div class="library-sub" id="likedCountSub">0 canciones</div></div>
         </div>
-
         <div id="libraryPlaylistsList"></div>
       </div>
 
@@ -684,12 +734,8 @@
         <div class="pl-topbar">
           <button type="button" class="pill-btn" id="backToLibraryBtn">← Biblioteca</button>
           <div class="pl-topbar-actions" id="plTopbarActions">
-            <button type="button" class="icon-btn" id="plAddTracksBtn" aria-label="Añadir canciones">
-              <svg viewBox="0 0 24 24"><path d="M19 11h-6V5h-2v6H5v2h6v6h2v-6h6z"/></svg>
-            </button>
-            <button type="button" class="icon-btn" id="plMenuBtn" aria-label="Opciones de playlist">
-              <svg viewBox="0 0 24 24"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
-            </button>
+            <button type="button" class="icon-btn" id="plAddTracksBtn" aria-label="Añadir canciones"><svg viewBox="0 0 24 24"><path d="M19 11h-6V5h-2v6H5v2h6v6h2v-6h6z"/></svg></button>
+            <button type="button" class="icon-btn" id="plMenuBtn" aria-label="Opciones de playlist"><svg viewBox="0 0 24 24"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg></button>
           </div>
         </div>
 
@@ -711,7 +757,6 @@
             </div>
           </div>
         </div>
-
         <ul class="track-list" id="playlistTracksList"></ul>
       </div>
     </section>
@@ -728,50 +773,28 @@
       <div class="mini-album" id="miniAlbum">Toca una canción para empezar</div>
     </div>
     <div class="mini-controls">
-      <button class="icon-btn" id="miniPrevBtn" aria-label="Anterior">
-        <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
-      </button>
+      <button class="icon-btn" id="miniPrevBtn" aria-label="Anterior"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
       <button class="icon-btn" id="miniPlayBtn" aria-label="Reproducir o pausar"></button>
-      <button class="icon-btn" id="miniNextBtn" aria-label="Siguiente">
-        <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
-      </button>
+      <button class="icon-btn" id="miniNextBtn" aria-label="Siguiente"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg></button>
     </div>
     <div class="mini-progress-track"><div class="mini-progress-fill" id="miniProgressFill"></div></div>
   </div>
 
   <nav class="tab-bar" aria-label="Secciones principales">
-    <button class="tab-btn active" data-tab="home">
-      <svg viewBox="0 0 24 24"><path d="M12 3 3 10v11h6v-6h6v6h6V10l-9-7z"/></svg>
-      <span>Inicio</span>
-    </button>
-    <button class="tab-btn" data-tab="radio">
-      <svg viewBox="0 0 24 24"><path d="M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm-5.66 6.34 1.41-1.41a6 6 0 0 1 0-5.86L6.34 7.66a8 8 0 0 0 0 8.68zm11.32 0a8 8 0 0 0 0-8.68l-1.41 1.41a6 6 0 0 1 0 5.86l1.41 1.41zM3.51 19.19l1.41-1.41a10 10 0 0 1 0-11.56L3.51 4.81a12 12 0 0 0 0 14.38zm16.98 0a12 12 0 0 0 0-14.38l-1.41 1.41a10 10 0 0 1 0 11.56l1.41 1.41z"/></svg>
-      <span>Radio</span>
-    </button>
-    <button class="tab-btn" data-tab="library">
-      <svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h10v2H4z"/></svg>
-      <span>Biblioteca</span>
-    </button>
-    <button class="tab-btn" data-tab="search">
-      <svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
-      <span>Buscar</span>
-    </button>
+    <button class="tab-btn active" data-tab="home"><svg viewBox="0 0 24 24"><path d="M12 3 3 10v11h6v-6h6v6h6V10l-9-7z"/></svg><span>Inicio</span></button>
+    <button class="tab-btn" data-tab="radio"><svg viewBox="0 0 24 24"><path d="M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm-5.66 6.34 1.41-1.41a6 6 0 0 1 0-5.86L6.34 7.66a8 8 0 0 0 0 8.68zm11.32 0a8 8 0 0 0 0-8.68l-1.41 1.41a6 6 0 0 1 0 5.86l1.41 1.41zM3.51 19.19l1.41-1.41a10 10 0 0 1 0-11.56L3.51 4.81a12 12 0 0 0 0 14.38zm16.98 0a12 12 0 0 0 0-14.38l-1.41 1.41a10 10 0 0 1 0 11.56l1.41 1.41z"/></svg><span>Radio</span></button>
+    <button class="tab-btn" data-tab="library"><svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h10v2H4z"/></svg><span>Biblioteca</span></button>
+    <button class="tab-btn" data-tab="search"><svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg><span>Buscar</span></button>
   </nav>
 
   <div class="full-player" id="fullPlayer">
     <div class="fp-header">
-      <button class="icon-btn" id="closePlayerBtn" aria-label="Cerrar">
-        <svg viewBox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
-      </button>
+      <button class="icon-btn" id="closePlayerBtn" aria-label="Cerrar"><svg viewBox="0 0 24 24"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg></button>
       <div class="fp-album-label" id="fpAlbumTop">MI MÚSICA</div>
-      <button class="icon-btn" id="moreOptionsBtn" aria-label="Más opciones">
-        <svg viewBox="0 0 24 24"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
-      </button>
+      <button class="icon-btn" id="moreOptionsBtn" aria-label="Más opciones"><svg viewBox="0 0 24 24"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg></button>
     </div>
 
-    <div class="fp-cover-wrap">
-      <img id="fpCover" class="fp-cover" src="" alt="Portada" />
-    </div>
+    <div class="fp-cover-wrap"><img id="fpCover" class="fp-cover" src="" alt="Portada" /></div>
 
     <div class="fp-bottom">
       <div class="fp-meta-row">
@@ -782,6 +805,8 @@
         <button class="fav-quick" id="fpFavBtn" aria-label="Añadir a Canciones que te gustan">+</button>
       </div>
 
+      <div class="wave-bars" id="waveBars" aria-hidden="true"></div>
+
       <div class="progress-row">
         <span class="time" id="currentTime">0:00</span>
         <input type="range" id="seekBar" value="0" min="0" max="100" step="0.1" />
@@ -789,6 +814,9 @@
       </div>
 
       <div class="controls">
+        <button class="icon-btn" id="outputBtn" aria-label="Salida de audio">
+          <svg viewBox="0 0 24 24"><path d="M17 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm-5 3a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm0 14a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"/></svg>
+        </button>
         <button class="icon-btn" id="shuffleBtn" aria-label="Aleatorio">
           <svg viewBox="0 0 24 24"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
         </button>
@@ -802,6 +830,9 @@
         <button class="icon-btn" id="repeatBtn" aria-label="Repetir">
           <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
         </button>
+        <button class="icon-btn" id="queueBtn" aria-label="Cola de reproducción">
+          <svg viewBox="0 0 24 24"><path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"/></svg>
+        </button>
       </div>
     </div>
   </div>
@@ -810,7 +841,7 @@
     <div class="sheet" id="sheetContent"></div>
   </div>
 
-  <audio id="audio" preload="auto" crossorigin="anonymous"></audio>
+  <audio id="audio" preload="auto" crossorigin="anonymous" x-webkit-airplay="allow"></audio>
   <script src="app.js"></script>
 </body>
 </html>
