@@ -203,7 +203,9 @@ function bindEvents() {
   $("moreOptionsBtn").onclick = () => { if (currentTrackId) openAddToPlaylistsSheet(currentTrackId); };
   $("sheetBackdrop").onclick = (e) => { if (e.target === $("sheetBackdrop")) closeSheet(); };
 
-  $("playPauseBtn").onclick = togglePlay; $("prevBtn").onclick = playPrev; $("nextBtn").onclick = playNext;
+  $("playPauseBtn").onclick = () => togglePlay();
+  $("prevBtn").onclick = () => playPrev();
+  $("nextBtn").onclick = () => playNext();
   $("shuffleBtn").onclick = toggleShuffleQueue;
   $("repeatBtn").onclick = () => { isRepeat = !isRepeat; $("repeatBtn").classList.toggle("active", isRepeat); };
 
@@ -230,6 +232,15 @@ function bindEvents() {
       audioCtx.resume().catch(() => {});
     }
   });
+}
+
+function getPlaybackSource() {
+  if (activeQueue.length) return activeQueue;
+  if (allTracks.length) {
+    activeQueue = [...allTracks];
+    return activeQueue;
+  }
+  return [];
 }
 
 function getAlbumsFromCache() {
@@ -447,8 +458,36 @@ function openQueueSheet() {
   $("resetQueueBtn").onclick = () => { activeQueue = [...allTracks]; visibleLimit = QUEUE_BATCH_SIZE; renderQ(); showToast("Cola restablecida"); };
 }
 
-function playNext(fromFade = false) { if (!fromFade) { clearInterval(fadeTimer); isFading = false; audio.volume = 1; } const src = activeQueue.length ? activeQueue : allTracks; if (!src.length) return; const i = src.findIndex((t) => t.id === currentTrackId); playTrackById(src[(i + 1) % src.length].id); }
-function playPrev() { if (audio.currentTime > 3) { audio.currentTime = 0; return; } const src = activeQueue.length ? activeQueue : allTracks; if (!src.length) return; const i = src.findIndex((t) => t.id === currentTrackId); playTrackById(src[(i - 1 + src.length) % src.length].id); }
+function playNext(fromFade = false) {
+  if (!fromFade) {
+    clearInterval(fadeTimer);
+    isFading = false;
+    audio.volume = 1;
+  }
+  const src = getPlaybackSource();
+  if (!src.length) {
+    showToast("No hay canciones en la cola");
+    return;
+  }
+  const i = src.findIndex((t) => t.id === currentTrackId);
+  const nextIndex = i >= 0 ? (i + 1) % src.length : 0;
+  playTrackById(src[nextIndex].id);
+}
+
+function playPrev() {
+  if (audio.currentTime > 3) {
+    audio.currentTime = 0;
+    return;
+  }
+  const src = getPlaybackSource();
+  if (!src.length) {
+    showToast("No hay canciones en la cola");
+    return;
+  }
+  const i = src.findIndex((t) => t.id === currentTrackId);
+  const prevIndex = i >= 0 ? (i - 1 + src.length) % src.length : 0;
+  playTrackById(src[prevIndex].id);
+}
 
 function openAudioOutputSheet() {
   let pickedNative = false;
@@ -478,10 +517,19 @@ function updateMetadataUI(title, artist, album, coverUrl) {
   $("fpAlbumTop").textContent = album || "MI MÚSICA";
   applyDynamicCoverBg(coverUrl);
   if ("mediaSession" in navigator) {
-    navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album, artwork: [{ src: artworkDataUrlToBlobUrl(coverUrl), sizes: "512x512", type: "image/jpeg" }] });
-    navigator.mediaSession.setActionHandler("play", () => { audio.play().catch(() => {}); });
-    navigator.mediaSession.setActionHandler("pause", () => { audio.pause(); });
-    navigator.mediaSession.setActionHandler("previoustrack", playPrev); navigator.mediaSession.setActionHandler("nexttrack", playNext);
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title,
+      artist,
+      album,
+      artwork: [{ src: artworkDataUrlToBlobUrl(coverUrl), sizes: "512x512", type: "image/jpeg" }],
+    });
+    const safeSet = (action, fn) => {
+      try { navigator.mediaSession.setActionHandler(action, fn); } catch (_) {}
+    };
+    safeSet("play", () => { audio.play().catch(() => {}); });
+    safeSet("pause", () => { audio.pause(); });
+    safeSet("previoustrack", playPrev);
+    safeSet("nexttrack", playNext);
   }
 }
 
