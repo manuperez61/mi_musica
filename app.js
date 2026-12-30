@@ -58,6 +58,11 @@ const coverFetchInFlight = new Set();
 const $ = (id) => document.getElementById(id);
 const audio = $("audio");
 
+function isIosDevice() {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
 function loadJson(key, fallback) { try { return JSON.parse(localStorage.getItem(key) || "null") ?? fallback; } catch (_) { return fallback; } }
 function saveJson(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) {} }
 function formatTrackCount(n) { return `${n} ${n === 1 ? "canción" : "canciones"}`; }
@@ -476,8 +481,7 @@ function updateMetadataUI(title, artist, album, coverUrl) {
     navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album, artwork: [{ src: artworkDataUrlToBlobUrl(coverUrl), sizes: "512x512", type: "image/jpeg" }] });
     navigator.mediaSession.setActionHandler("play", () => { audio.play().catch(() => {}); });
     navigator.mediaSession.setActionHandler("pause", () => { audio.pause(); });
-    navigator.mediaSession.setActionHandler("previoustrack", playPrev);
-    navigator.mediaSession.setActionHandler("nexttrack", playNext);
+    navigator.mediaSession.setActionHandler("previoustrack", playPrev); navigator.mediaSession.setActionHandler("nexttrack", playNext);
   }
 }
 
@@ -768,7 +772,17 @@ function renderTrackList(container, list, queueSource, opts = {}) {
 
 function renderEqUI() {
   $("eqEnabled").checked = !!eqState.enabled; $("eqPresetSelect").value = EQ_PRESETS[eqState.preset] ? eqState.preset : "custom";
-  $("eqEnabled").onchange = () => { eqState.enabled = $("eqEnabled").checked; saveJson(STORAGE_EQ_KEY, eqState); setupEqAudio(); };
+  $("eqEnabled").onchange = () => {
+    eqState.enabled = $("eqEnabled").checked;
+    saveJson(STORAGE_EQ_KEY, eqState);
+    if (eqState.enabled) {
+      setupEqAudio();
+    } else if (audioCtx && isIosDevice()) {
+      showToast("En iOS, recarga la app para soltar el audio en segundo plano");
+    } else {
+      setupEqAudio();
+    }
+  };
   $("eqPresetSelect").onchange = () => { const k = $("eqPresetSelect").value; if (!EQ_PRESETS[k]) return; eqState.preset = k; eqState.gains = [...EQ_PRESETS[k]]; saveJson(STORAGE_EQ_KEY, eqState); renderEqUI(); setupEqAudio(); };
   const bandsEl = $("eqBands"); bandsEl.innerHTML = "";
   EQ_FREQS.forEach((freq, i) => {
@@ -810,7 +824,8 @@ async function playTrackById(id) {
     if (prevBlobUrl) URL.revokeObjectURL(prevBlobUrl);
     prevBlobUrl = currentBlobUrl;
     currentBlobUrl = URL.createObjectURL(blob);
-    audio.src = currentBlobUrl; audio.load(); await audio.play(); setupEqAudio();
+    audio.src = currentBlobUrl; audio.load(); await audio.play();
+    if (eqState.enabled) setupEqAudio();
     if (window.jsmediatags) {
       window.jsmediatags.read(blob, {
         onSuccess: (tag) => {
