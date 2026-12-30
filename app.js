@@ -212,9 +212,14 @@ function bindEvents() {
   audio.onplay = () => {
     setPlayIcons(true);
     startWaveLoop();
+    if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
     if (eqState.enabled && audioCtx?.state === "suspended") audioCtx.resume().catch(() => {});
   };
-  audio.onpause = () => { setPlayIcons(false); stopWaveLoop(); };
+  audio.onpause = () => {
+    setPlayIcons(false);
+    stopWaveLoop();
+    if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
+  };
   audio.onended = () => { stopWaveLoop(); if (isRepeat) { audio.currentTime = 0; audio.play().catch(() => {}); } else playNext(); };
   audio.ontimeupdate = () => {
     if (!isNaN(audio.duration) && audio.duration > 0) {
@@ -471,12 +476,14 @@ function playNext(fromFade = false) {
   }
   const i = src.findIndex((t) => t.id === currentTrackId);
   const nextIndex = i >= 0 ? (i + 1) % src.length : 0;
+  if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
   playTrackById(src[nextIndex].id);
 }
 
 function playPrev() {
   if (audio.currentTime > 3) {
     audio.currentTime = 0;
+    audio.play().catch(() => {});
     return;
   }
   const src = getPlaybackSource();
@@ -486,6 +493,7 @@ function playPrev() {
   }
   const i = src.findIndex((t) => t.id === currentTrackId);
   const prevIndex = i >= 0 ? (i - 1 + src.length) % src.length : 0;
+  if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "playing";
   playTrackById(src[prevIndex].id);
 }
 
@@ -526,10 +534,30 @@ function updateMetadataUI(title, artist, album, coverUrl) {
     const safeSet = (action, fn) => {
       try { navigator.mediaSession.setActionHandler(action, fn); } catch (_) {}
     };
-    safeSet("play", () => { audio.play().catch(() => {}); });
-    safeSet("pause", () => { audio.pause(); });
-    safeSet("previoustrack", playPrev);
-    safeSet("nexttrack", playNext);
+    safeSet("play", async () => {
+      try {
+        if (!audio.src && currentTrackId) {
+          await playTrackById(currentTrackId);
+          return;
+        }
+        await audio.play();
+        navigator.mediaSession.playbackState = "playing";
+      } catch (_) {
+        if (currentTrackId) playTrackById(currentTrackId);
+      }
+    });
+    safeSet("pause", () => {
+      audio.pause();
+      navigator.mediaSession.playbackState = "paused";
+    });
+    safeSet("previoustrack", () => {
+      navigator.mediaSession.playbackState = "playing";
+      playPrev();
+    });
+    safeSet("nexttrack", () => {
+      navigator.mediaSession.playbackState = "playing";
+      playNext();
+    });
   }
 }
 
