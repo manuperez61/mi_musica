@@ -1,5 +1,5 @@
 const CLIENT_ID = "978823119683-78rs1b7f1vne1acp3feg67qa4adrvtck.apps.googleusercontent.com";
-const FOLDER_ID = "1xAAs-wg-8PIWoFi7UVnXCdncJI1ABnZJ";
+const FOLDER_ID = "1xAAs-wg8PIWoFi7UVnXCdncJI1ABnZJ";
 const SCOPES = "https://www.googleapis.com/auth/drive.readonly";
 
 const STORAGE_TOKEN_KEY = "mimusica_gd_token";
@@ -205,7 +205,7 @@ function bindEvents() {
 
   $("exportBackupBtn").onclick = exportBackupJson;
   $("importBackupInput").onchange = importBackupJson;
-  $("rescanMetaBtn").onclick = () => { Object.keys(trackMetaCache).forEach((id) => { delete trackMetaCache[id].artist; }); prefetchTracksMetadata(recentUploads, 2); };
+  $("rescanMetaBtn").onclick = () => { Object.keys(trackMetaCache).forEach((id) => { delete trackMetaCache[id].artist; }); prefetchTracksMetadata(recentUploads.slice(0, 20), 1); };
 
   $("avatarFileInput").onchange = async (e) => {
     const file = e.target.files?.[0]; if (!file) return;
@@ -887,7 +887,7 @@ async function loadTracks() {
 
   $("status").textContent = formatTrackCount(allTracks.length) + " en tu biblioteca";
   refreshAllTrackLists(); renderLibraryPlaylists(); renderRecentPlaylists(); renderStatsScreen(); renderDiagInfo(); updateLikedCount();
-  prefetchTracksMetadata(recentUploads, 2).then(() => {
+  prefetchTracksMetadata(recentUploads.slice(0, 20), 1).then(() => {
     repairStoredReferences();
     if (currentPlaylistId) renderPlaylistDetail(currentPlaylistId);
     renderLibraryPlaylists();
@@ -901,7 +901,7 @@ function saveTextMetaCache() {
   saveJson(STORAGE_META_CACHE_KEY, slim);
 }
 
-async function prefetchTracksMetadata(tracks, concurrency = 2) {
+async function prefetchTracksMetadata(tracks, concurrency = 1) {
   if (!accessToken || !window.jsmediatags || !tracks.length) return; const pending = tracks.filter((t) => !trackMetaCache[t.id]?.artist); if (!pending.length) return; let i = 0;
   async function worker() {
     while (i < pending.length) {
@@ -935,9 +935,6 @@ function renderTrackList(container, list, queueSource, opts = {}) {
     thumb.className = "queue-thumb";
     thumb.src = (m?.cover && m.cover !== DEFAULT_COVER) ? m.cover : DEFAULT_COVER;
     thumb.alt = "";
-    ensureCoverForTrack(track, (loadedCover) => {
-      if (thumb.isConnected && loadedCover !== DEFAULT_COVER) thumb.src = loadedCover;
-    });
 
     const metaDiv = document.createElement("div"); metaDiv.className = "track-meta";
     metaDiv.innerHTML = `<div class="track-title">${escapeHtml(m?.title || track.name.replace(/\.[^/.]+$/, ""))}</div>` + (m?.artist ? `<div class="track-sub">${escapeHtml(m.artist)}</div>` : "");
