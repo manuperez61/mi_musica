@@ -58,6 +58,8 @@ let playbackCfg = loadJson(STORAGE_PLAYBACK_KEY, { crossfade: false, crossfadeSe
 let fadeTimer = null, isFading = false, audioCtx = null, mediaSource = null, eqFilters = [], waveTimer = null;
 let speechRecognition = null, ripplesBound = false, toastTimer = null, searchSaveTimer = null;
 let driveThrottleUntil = 0;
+let metaScanRunning = false;
+const headerScanDone = new Set();
 
 // Map<trackId, { url: string, promise?: Promise<string|null>, lastUsed: number }>
 const audioWindowCache = new Map();
@@ -214,10 +216,7 @@ window.onload = async () => {
 function bindEvents() {
   bindPressRipples();
   $("loginBtn").onclick = () => {
-    if (!tokenClient) {
-      showToast("Cargando acceso de Google...");
-      return;
-    }
+    if (!tokenClient) { showToast("Cargando acceso de Google..."); return; }
     tokenClient.requestAccessToken({ prompt: "" });
   };
   $("clearSessionBtn").onclick = () => {
@@ -238,9 +237,8 @@ function bindEvents() {
   $("exportBackupBtn").onclick = exportBackupJson;
   $("importBackupInput").onchange = importBackupJson;
   $("rescanMetaBtn").onclick = () => {
-    if (!currentTrackId) return showToast("Reproduce una canción para leer sus etiquetas");
-    const t = allTracks.find((x) => x.id === currentTrackId);
-    if (t) readId3FromTrack(t, true);
+    headerScanDone.clear();
+    scanAlbumHeaders(allTracks, { maxItems: 60, pauseAudioPriority: false, showToastWhenDone: true });
   };
 
   $("avatarFileInput").onchange = async (e) => {
@@ -464,6 +462,81 @@ function scheduleSlidingWindowSync(centerId) {
   }, 350);
 }
 
+async function fetchTrackHeaderSlice(track) {
+  if (!accessToken || !window.jsmediatags) return;
+  if (headerScanDone.has(track.id)) return;
+  if (Date.now() < driveThrottleUntil) return;
+
+  headerScanDone.add(track.id);
+  try {
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Range: "bytes=0-262143",
+      },
+    });
+    if (res.status === 429 || res.status === 403) {
+      driveThrottleUntil = Date.now() + 25000;
+      return;
+    }
+    if (!res.ok) return;
+    const blob = new Blob([await res.blob()], { type: inferAudioMime(track) });
+    await new Promise((resolve) => {
+      window.jsmediatags.read(blob, {
+        onSuccess: (tag) => {
+          const t = tag.tags || {};
+          const fallback = track.name.replace(/\.[^/.]+$/, "");
+          const prev = trackMetaCache[track.id] || {};
+          let cover = prev.cover || DEFAULT_COVER;
+          if (cover === DEFAULT_COVER && t.picture?.data?.length) {
+            const bytes = new Uint8Array(t.picture.data);
+            let bin = "";
+            for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+            cover = `data:${t.picture.format || "image/jpeg"};base64,${btoa(bin)}`;
+          }
+          trackMetaCache[track.id] = {
+            title: t.title || prev.title || fallback,
+            artist: t.artist || prev.artist || "Artista desconocido",
+            album: t.album || prev.album || "",
+            trackNo: parseTrackNumber(t.track) || prev.trackNo || 999,
+            cover,
+          };
+          saveTextMetaCache();
+          resolve();
+        },
+        onError: () => resolve(),
+      });
+    });
+  } catch (_) {}
+}
+
+async function scanAlbumHeaders(tracks, { maxItems = 40, pauseAudioPriority = true, showToastWhenDone = false } = {}) {
+  if (metaScanRunning || !accessToken || !tracks.length) return;
+  const pending = tracks
+    .filter((t) => !headerScanDone.has(t.id) && !(trackMetaCache[t.id]?.album))
+    .slice(0, maxItems);
+  if (!pending.length) {
+    if (showToastWhenDone) showToast("Álbumes ya escaneados");
+    return;
+  }
+  metaScanRunning = true;
+  try {
+    for (const track of pending) {
+      if (!accessToken || Date.now() < driveThrottleUntil) break;
+      if (pauseAudioPriority && !audio.paused && audioWindowCache.size > 1) {
+        await new Promise((r) => setTimeout(r, 700));
+      }
+      await fetchTrackHeaderSlice(track);
+      refreshAllTrackLists();
+      renderDiagInfo();
+      await new Promise((r) => setTimeout(r, 220));
+    }
+    if (showToastWhenDone) showToast("Etiquetas de álbumes actualizadas");
+  } finally {
+    metaScanRunning = false;
+  }
+}
+
 function readId3FromBlob(track, blob) {
   if (!window.jsmediatags || !blob) return;
   const fallback = track.name.replace(/\.[^/.]+$/, "");
@@ -497,17 +570,6 @@ function readId3FromBlob(track, blob) {
       saveTextMetaCache();
     },
   });
-}
-
-async function readId3FromTrack(track, showFeedback = false) {
-  const url = await fetchTrackBlobUrl(track);
-  if (!url) return;
-  try {
-    const res = await fetch(url);
-    const blob = await res.blob();
-    readId3FromBlob(track, blob);
-    if (showFeedback) showToast("Etiquetas actualizadas");
-  } catch (_) {}
 }
 
 function getAlbumsFromCache() {
@@ -549,15 +611,33 @@ function renderSearchAlbums(query) {
   });
 }
 
-function openAlbumDetail(albumName) {
+async function openAlbumDetail(albumName) {
   const alb = getAlbumsFromCache().find((a) => a.name === albumName);
   if (!alb) return;
   currentAlbumName = albumName;
   $("searchMainView").style.display = "none"; $("statsScreenView").style.display = "none"; $("albumDetailView").style.display = "block";
-  $("albumHeroCover").innerHTML = alb.cover && alb.cover !== DEFAULT_COVER ? `<img src="${alb.cover}" alt="" />` : MUSIC_NOTE_SVG;
-  $("albumHeroTitle").textContent = alb.name; $("albumHeroDesc").textContent = `${alb.artist} · ${formatTrackCount(alb.tracks.length)}`;
-  $("playAlbumBtn").onclick = () => { if (!alb.tracks.length) return; activeQueue = [...alb.tracks]; playTrackById(alb.tracks[0].id); };
-  renderTrackList($("albumTracksList"), alb.tracks, alb.tracks);
+  const renderCurrentAlbum = () => {
+    const currentAlb = getAlbumsFromCache().find((a) => a.name === albumName) || alb;
+    $("albumHeroCover").innerHTML = currentAlb.cover && currentAlb.cover !== DEFAULT_COVER ? `<img src="${currentAlb.cover}" alt="" />` : MUSIC_NOTE_SVG;
+    $("albumHeroTitle").textContent = currentAlb.name;
+    $("albumHeroDesc").textContent = `${currentAlb.artist} · ${formatTrackCount(currentAlb.tracks.length)}`;
+    $("playAlbumBtn").onclick = () => { if (!currentAlb.tracks.length) return; activeQueue = [...currentAlb.tracks]; playTrackById(currentAlb.tracks[0].id); };
+    renderTrackList($("albumTracksList"), currentAlb.tracks, currentAlb.tracks);
+  };
+  renderCurrentAlbum();
+
+  // Completa cabeceras de pistas sin álbum en segundo plano al abrir el álbum
+  const artistKey = normalizeTrackKey(alb.artist);
+  const candidates = allTracks.filter((t) => {
+    if (trackMetaCache[t.id]?.album) return false;
+    const nameKey = normalizeTrackKey(t.name);
+    return artistKey && nameKey.includes(artistKey);
+  });
+  const fallbackPool = candidates.length ? candidates : allTracks.filter((t) => !trackMetaCache[t.id]?.album).slice(0, 30);
+  if (fallbackPool.length) {
+    await scanAlbumHeaders(fallbackPool, { maxItems: 30, pauseAudioPriority: false });
+    if (currentAlbumName === albumName) renderCurrentAlbum();
+  }
 }
 
 function recordSearchQuery(text) {
@@ -1049,6 +1129,11 @@ async function loadTracks() {
 
     $("status").textContent = formatTrackCount(allTracks.length) + " en tu biblioteca";
     refreshAllTrackLists(); renderLibraryPlaylists(); renderRecentPlaylists(); renderStatsScreen(); renderDiagInfo(); updateLikedCount();
+
+    // Escaneo suave de cabeceras para completar álbumes sin bloquear el arranque
+    setTimeout(() => {
+      scanAlbumHeaders(recentUploads, { maxItems: 50, pauseAudioPriority: true });
+    }, 1200);
   } catch (err) {
     $("status").textContent = `Error cargando biblioteca: ${err.message}`;
   }
