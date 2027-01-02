@@ -1,5 +1,5 @@
 const CLIENT_ID = "978823119683-78rs1b7f1vne1acp3feg67qa4adrvtck.apps.googleusercontent.com";
-const FOLDER_ID = "1xAAs-wg8PIWoFi7UVnXCdncJI1ABnZJ";
+const FOLDER_ID = "1xAAs-wg-8PIWoFi7UVnXCdncJI1ABnZJ";
 const SCOPES = "https://www.googleapis.com/auth/drive.readonly";
 
 const STORAGE_TOKEN_KEY = "mimusica_gd_token";
@@ -19,6 +19,10 @@ const LIKED_PLAYLIST_ID = "__liked__";
 const QUEUE_BATCH_SIZE = 20;
 const EQ_FREQS = [60, 230, 910, 3600, 14000];
 const EQ_PRESETS = { flat: [0, 0, 0, 0, 0], rock: [4, 1, -1, 3, 4], bass: [6, 3, 0, 0, 1], treble: [-1, 0, 1, 4, 6], vocal: [-2, 1, 4, 3, 1] };
+
+// Ventana deslizante: 1 anterior, la actual y hasta 2 siguientes
+const WINDOW_PREV_COUNT = 1;
+const WINDOW_NEXT_COUNT = 2;
 
 const PLAY_SVG = `<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>`;
 const PAUSE_SVG = `<svg viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>`;
@@ -40,7 +44,7 @@ const THEMES = [
 let tokenClient, accessToken = null;
 let allTracks = [], recentUploads = [], activeQueue = [];
 let trackMetaCache = loadJson(STORAGE_META_CACHE_KEY, {});
-let currentTrackId = null, currentBlobUrl = null, prevBlobUrl = null, currentArtworkBlobUrl = null, prevArtworkBlobUrl = null;
+let currentTrackId = null, currentArtworkBlobUrl = null, prevArtworkBlobUrl = null;
 let isShuffle = false, isRepeat = false, currentPlaylistId = null, currentAlbumName = null, searchFilterMode = "all";
 
 let favorites = loadJson(STORAGE_FAVS_KEY, []);
@@ -53,7 +57,11 @@ let playbackCfg = loadJson(STORAGE_PLAYBACK_KEY, { crossfade: false, crossfadeSe
 
 let fadeTimer = null, isFading = false, audioCtx = null, mediaSource = null, eqFilters = [], waveTimer = null;
 let speechRecognition = null, ripplesBound = false, toastTimer = null, searchSaveTimer = null;
-const coverFetchInFlight = new Set();
+let driveThrottleUntil = 0;
+
+// Map<trackId, { url: string, promise?: Promise<string|null>, lastUsed: number }>
+const audioWindowCache = new Map();
+let windowSyncTimer = null;
 
 const $ = (id) => document.getElementById(id);
 const audio = $("audio");
@@ -163,7 +171,7 @@ function showToast(message) {
 }
 
 window.onload = async () => {
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   $("miniCover").src = DEFAULT_COVER; $("fpCover").src = DEFAULT_COVER;
   setPlayIcons(false); initWaveBars();
 
@@ -179,21 +187,45 @@ window.onload = async () => {
     tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: CLIENT_ID, scope: SCOPES,
       callback: async (res) => {
-        if (res.error) return ($("status").textContent = "Error: " + res.error);
-        saveToken(res.access_token, res.expires_in); $("loginBtn").style.display = "none"; await loadTracks();
+        if (res.error) {
+          $("loginBtn").style.display = "inline-block";
+          $("status").textContent = "Error de acceso: " + res.error;
+          return;
+        }
+        saveToken(res.access_token, res.expires_in);
+        $("loginBtn").style.display = "none";
+        await loadTracks();
       },
     });
   };
   initOAuth(); bindEvents();
 
   const savedToken = getValidSavedToken();
-  if (savedToken) { accessToken = savedToken; $("loginBtn").style.display = "none"; await loadTracks(); }
+  if (savedToken) {
+    accessToken = savedToken;
+    $("loginBtn").style.display = "none";
+    await loadTracks();
+  } else {
+    $("loginBtn").style.display = "inline-block";
+    $("status").textContent = "Sesión no iniciada. Pulsa Conectar Drive.";
+  }
 };
 
 function bindEvents() {
   bindPressRipples();
-  $("loginBtn").onclick = () => tokenClient?.requestAccessToken({ prompt: "" });
-  $("clearSessionBtn").onclick = () => { clearSavedToken(); $("loginBtn").style.display = "inline-block"; $("status").textContent = "Sesión cerrada."; };
+  $("loginBtn").onclick = () => {
+    if (!tokenClient) {
+      showToast("Cargando acceso de Google...");
+      return;
+    }
+    tokenClient.requestAccessToken({ prompt: "" });
+  };
+  $("clearSessionBtn").onclick = () => {
+    clearAudioWindowCache();
+    clearSavedToken();
+    $("loginBtn").style.display = "inline-block";
+    $("status").textContent = "Sesión cerrada.";
+  };
 
   $("avatarBtn").onclick = () => { $("drawer").classList.add("open"); $("drawerBackdrop").classList.add("open"); };
   $("drawerBackdrop").onclick = closeDrawer;
@@ -205,7 +237,11 @@ function bindEvents() {
 
   $("exportBackupBtn").onclick = exportBackupJson;
   $("importBackupInput").onchange = importBackupJson;
-  $("rescanMetaBtn").onclick = () => { Object.keys(trackMetaCache).forEach((id) => { delete trackMetaCache[id].artist; }); prefetchTracksMetadata(recentUploads.slice(0, 20), 1); };
+  $("rescanMetaBtn").onclick = () => {
+    if (!currentTrackId) return showToast("Reproduce una canción para leer sus etiquetas");
+    const t = allTracks.find((x) => x.id === currentTrackId);
+    if (t) readId3FromTrack(t, true);
+  };
 
   $("avatarFileInput").onchange = async (e) => {
     const file = e.target.files?.[0]; if (!file) return;
@@ -324,6 +360,154 @@ function getPlaybackSource() {
     return activeQueue;
   }
   return [];
+}
+
+function getWindowTrackIds(centerId) {
+  const src = getPlaybackSource();
+  const idx = src.findIndex((t) => t.id === centerId);
+  if (idx < 0) return centerId ? [centerId] : [];
+  const ids = new Set([centerId]);
+  for (let offset = -WINDOW_PREV_COUNT; offset <= WINDOW_NEXT_COUNT; offset++) {
+    if (offset === 0) continue;
+    const targetIdx = (idx + offset + src.length) % src.length;
+    ids.add(src[targetIdx].id);
+  }
+  return Array.from(ids);
+}
+
+function clearAudioWindowCache() {
+  for (const [, entry] of audioWindowCache.entries()) {
+    if (entry?.url) {
+      try { URL.revokeObjectURL(entry.url); } catch (_) {}
+    }
+  }
+  audioWindowCache.clear();
+}
+
+function pruneAudioWindowCache(keepIds) {
+  const keepSet = new Set(keepIds);
+  for (const [id, entry] of audioWindowCache.entries()) {
+    if (!keepSet.has(id)) {
+      if (entry?.url) {
+        try { URL.revokeObjectURL(entry.url); } catch (_) {}
+      }
+      audioWindowCache.delete(id);
+    }
+  }
+}
+
+async function fetchTrackBlobUrl(track) {
+  if (!accessToken) return null;
+  const now = Date.now();
+  if (now < driveThrottleUntil) return null;
+
+  const existing = audioWindowCache.get(track.id);
+  if (existing?.url) {
+    existing.lastUsed = now;
+    return existing.url;
+  }
+  if (existing?.promise) return existing.promise;
+
+  const promise = (async () => {
+    try {
+      const res = await fetch(`https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (res.status === 401) {
+        clearSavedToken();
+        $("loginBtn").style.display = "inline-block";
+        $("status").textContent = "Sesión caducada. Conecta Drive de nuevo.";
+        return null;
+      }
+      if (res.status === 429 || res.status === 403) {
+        driveThrottleUntil = Date.now() + 25000;
+        showToast("Drive limitando peticiones; espera unos segundos");
+        return null;
+      }
+      if (!res.ok) return null;
+      const blob = new Blob([await res.blob()], { type: inferAudioMime(track) });
+      const url = URL.createObjectURL(blob);
+      audioWindowCache.set(track.id, { url, lastUsed: Date.now() });
+      readId3FromBlob(track, blob);
+      return url;
+    } catch (_) {
+      return null;
+    } finally {
+      const item = audioWindowCache.get(track.id);
+      if (item && item.promise) delete item.promise;
+    }
+  })();
+
+  audioWindowCache.set(track.id, { url: null, promise, lastUsed: now });
+  return promise;
+}
+
+function scheduleSlidingWindowSync(centerId) {
+  clearTimeout(windowSyncTimer);
+  windowSyncTimer = setTimeout(async () => {
+    const windowIds = getWindowTrackIds(centerId);
+    pruneAudioWindowCache(windowIds);
+
+    const src = getPlaybackSource();
+    const idx = src.findIndex((t) => t.id === centerId);
+    if (idx < 0 || !accessToken) return;
+
+    const orderedOffsets = [1, 2, -1];
+    for (const off of orderedOffsets) {
+      if (off > 0 && off > WINDOW_NEXT_COUNT) continue;
+      if (off < 0 && Math.abs(off) > WINDOW_PREV_COUNT) continue;
+      if (Date.now() < driveThrottleUntil) break;
+      const target = src[(idx + off + src.length) % src.length];
+      if (!target || audioWindowCache.has(target.id)) continue;
+      await fetchTrackBlobUrl(target);
+    }
+  }, 350);
+}
+
+function readId3FromBlob(track, blob) {
+  if (!window.jsmediatags || !blob) return;
+  const fallback = track.name.replace(/\.[^/.]+$/, "");
+  window.jsmediatags.read(blob, {
+    onSuccess: (tag) => {
+      const t = tag.tags || {};
+      let cover = DEFAULT_COVER;
+      if (t.picture?.data?.length) {
+        const bytes = new Uint8Array(t.picture.data);
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+        cover = `data:${t.picture.format || "image/jpeg"};base64,${btoa(bin)}`;
+      }
+      const title = t.title || fallback;
+      const artist = t.artist || "Artista desconocido";
+      const album = t.album || "";
+      trackMetaCache[track.id] = { title, artist, album, trackNo: parseTrackNumber(t.track), cover };
+      saveTextMetaCache();
+      if (track.id === currentTrackId) {
+        updateMetadataUI(title, artist, album, cover);
+      }
+      refreshAllTrackLists();
+      renderDiagInfo();
+      if (currentPlaylistId) renderPlaylistDetail(currentPlaylistId);
+      renderLibraryPlaylists();
+      renderRecentPlaylists();
+      renderRecentSearches();
+    },
+    onError: () => {
+      trackMetaCache[track.id] = { title: fallback, artist: "Google Drive", album: "", trackNo: 999, cover: DEFAULT_COVER };
+      saveTextMetaCache();
+    },
+  });
+}
+
+async function readId3FromTrack(track, showFeedback = false) {
+  const url = await fetchTrackBlobUrl(track);
+  if (!url) return;
+  try {
+    const res = await fetch(url);
+    const blob = await res.blob();
+    readId3FromBlob(track, blob);
+    if (showFeedback) showToast("Etiquetas actualizadas");
+  } catch (_) {}
 }
 
 function getAlbumsFromCache() {
@@ -454,29 +638,7 @@ function toggleShuffleQueue() {
     activeQueue = currentTrack ? [currentTrack, ...rest] : rest; showToast("Aleatorio activado (canción actual primera)");
   } else { activeQueue = [...allTracks]; showToast("Orden normal restaurado"); }
   refreshAllTrackLists();
-}
-
-function ensureCoverForTrack(track, onReady) {
-  const cached = trackMetaCache[track.id];
-  if (cached?.cover && cached.cover !== DEFAULT_COVER) { onReady?.(cached.cover); return; }
-  if (!accessToken || !window.jsmediatags || coverFetchInFlight.has(track.id)) return;
-  coverFetchInFlight.add(track.id);
-  fetch(`https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`, { headers: { Authorization: `Bearer ${accessToken}` } })
-    .then((res) => (res.ok ? res.blob() : null))
-    .then((rawBlob) => {
-      if (!rawBlob) return;
-      const blob = new Blob([rawBlob], { type: inferAudioMime(track) }), fallback = track.name.replace(/\.[^/.]+$/, "");
-      window.jsmediatags.read(blob, {
-        onSuccess: (tag) => {
-          const t = tag.tags || {}; let cover = DEFAULT_COVER;
-          if (t.picture?.data?.length) { const bytes = new Uint8Array(t.picture.data); let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); cover = `data:${t.picture.format || "image/jpeg"};base64,${btoa(bin)}`; }
-          const prev = trackMetaCache[track.id] || {};
-          trackMetaCache[track.id] = { title: t.title || prev.title || fallback, artist: t.artist || prev.artist || "Artista desconocido", album: t.album || prev.album || "", trackNo: parseTrackNumber(t.track) || prev.trackNo || 999, cover };
-          saveTextMetaCache(); onReady?.(cover);
-        },
-        onError: () => {},
-      });
-    }).catch(() => {}).finally(() => coverFetchInFlight.delete(track.id));
+  if (currentTrackId) scheduleSlidingWindowSync(currentTrackId);
 }
 
 function openQueueSheet() {
@@ -499,8 +661,6 @@ function openQueueSheet() {
       const meta = trackMetaCache[track.id], coverSrc = meta?.cover || DEFAULT_COVER;
       const rowWrap = document.createElement("div"); rowWrap.className = "queue-swipe-wrap" + (track.id === currentTrackId ? " current" : ""); rowWrap.dataset.index = String(idx);
       rowWrap.innerHTML = `<div class="queue-delete-bg">${TRASH_SVG}<span>Quitar</span></div><div class="queue-content"><img class="queue-thumb" src="${coverSrc}" alt="" /><div style="min-width:0;flex:1;cursor:pointer;"><div style="font-size:0.9rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(meta?.title || track.name.replace(/\.[^/.]+$/, ""))}</div><div style="font-size:0.74rem;color:var(--muted);">${escapeHtml(meta?.artist || "Drive")}</div></div><button type="button" class="queue-drag-handle" aria-label="Reordenar">${DRAG_SVG}</button></div>`;
-      const thumbImg = rowWrap.querySelector(".queue-thumb");
-      ensureCoverForTrack(track, (loadedCover) => { if (thumbImg.isConnected && loadedCover !== DEFAULT_COVER) thumbImg.src = loadedCover; });
       const content = rowWrap.querySelector(".queue-content");
       content.children[1].onclick = () => { playTrackById(track.id); closeSheet(); };
 
@@ -629,15 +789,7 @@ function importBackupJson(e) {
 }
 function renderDiagInfo() {
   const withCover = Object.values(trackMetaCache).filter((m) => m?.cover && m.cover !== DEFAULT_COVER).length;
-  const seenKeys = new Set();
-  let dupes = 0;
-  allTracks.forEach((t) => {
-    const m = trackMetaCache[t.id];
-    const key = `${(m?.artist || "").toLowerCase().trim()}|${(m?.title || t.name.replace(/\.[^/.]+$/, "")).toLowerCase().trim()}`;
-    if (seenKeys.has(key)) dupes++;
-    else seenKeys.add(key);
-  });
-  $("diagInfo").textContent = `Pistas: ${allTracks.length} · Portadas: ${withCover} · Posibles duplicados: ${dupes}`;
+  $("diagInfo").textContent = `Pistas: ${allTracks.length} · Portadas: ${withCover} · Ventana activa: ${audioWindowCache.size}`;
 }
 function renderPlaybackUI() {
   $("crossfadeEnabled").checked = !!playbackCfg.crossfade; $("crossfadeSeconds").value = playbackCfg.crossfadeSec || 3; $("crossfadeVal").textContent = `${playbackCfg.crossfadeSec || 3} s`;
@@ -852,8 +1004,8 @@ async function listAudioFilesInFolder(folderId, depth = 0, maxDepth = 2) {
   do {
     const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(audioQuery)}&fields=nextPageToken,files(id,name,mimeType,createdTime)&pageSize=500${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`;
     const audioRes = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-    if (audioRes.status === 401) return { unauthorized: true, files: [] };
-    if (!audioRes.ok) break;
+    if (audioRes.status === 401) return { unauthorized: true, files: [], status: 401 };
+    if (!audioRes.ok) return { unauthorized: false, files: collected, status: audioRes.status };
     const audioData = await audioRes.json();
     collected.push(...(audioData.files || []));
     pageToken = audioData.nextPageToken || "";
@@ -865,61 +1017,47 @@ async function listAudioFilesInFolder(folderId, depth = 0, maxDepth = 2) {
     if (folderRes.ok) {
       for (const sub of ((await folderRes.json()).files || [])) {
         const subResult = await listAudioFilesInFolder(sub.id, depth + 1, maxDepth);
-        if (subResult.unauthorized) return { unauthorized: true, files: [] };
+        if (subResult.unauthorized) return { unauthorized: true, files: [], status: 401 };
         collected.push(...subResult.files);
       }
     }
   }
-  return { unauthorized: false, files: collected };
+  return { unauthorized: false, files: collected, status: 200 };
 }
 
 async function loadTracks() {
   $("status").textContent = "Cargando canciones y carpetas de álbumes...";
-  const { unauthorized, files } = await listAudioFilesInFolder(FOLDER_ID, 0, 2);
-  if (unauthorized) { clearSavedToken(); $("loginBtn").style.display = "inline-block"; $("status").textContent = "Sesión caducada."; return; }
-  const uniqueById = new Map();
-  files.forEach((f) => uniqueById.set(f.id, f));
-  allTracks = Array.from(uniqueById.values()).sort((a, b) => a.name.localeCompare(b.name));
-  recentUploads = [...allTracks].sort((a, b) => (b.createdTime || "").localeCompare(a.createdTime || ""));
-  activeQueue = [...allTracks];
+  try {
+    const { unauthorized, files, status } = await listAudioFilesInFolder(FOLDER_ID, 0, 2);
+    if (unauthorized) {
+      clearSavedToken();
+      $("loginBtn").style.display = "inline-block";
+      $("status").textContent = "Sesión caducada. Pulsa Conectar Drive.";
+      return;
+    }
+    if (status && status !== 200 && !files.length) {
+      $("status").textContent = `Error de Drive (${status}) al listar canciones.`;
+      return;
+    }
+    const uniqueById = new Map();
+    files.forEach((f) => uniqueById.set(f.id, f));
+    allTracks = Array.from(uniqueById.values()).sort((a, b) => a.name.localeCompare(b.name));
+    recentUploads = [...allTracks].sort((a, b) => (b.createdTime || "").localeCompare(a.createdTime || ""));
+    activeQueue = [...allTracks];
 
-  repairStoredReferences();
-
-  $("status").textContent = formatTrackCount(allTracks.length) + " en tu biblioteca";
-  refreshAllTrackLists(); renderLibraryPlaylists(); renderRecentPlaylists(); renderStatsScreen(); renderDiagInfo(); updateLikedCount();
-  prefetchTracksMetadata(recentUploads.slice(0, 20), 1).then(() => {
     repairStoredReferences();
-    if (currentPlaylistId) renderPlaylistDetail(currentPlaylistId);
-    renderLibraryPlaylists();
-    updateLikedCount();
-  });
+
+    $("status").textContent = formatTrackCount(allTracks.length) + " en tu biblioteca";
+    refreshAllTrackLists(); renderLibraryPlaylists(); renderRecentPlaylists(); renderStatsScreen(); renderDiagInfo(); updateLikedCount();
+  } catch (err) {
+    $("status").textContent = `Error cargando biblioteca: ${err.message}`;
+  }
 }
 
 function saveTextMetaCache() {
   const slim = {};
   Object.entries(trackMetaCache).forEach(([id, m]) => { if (m) slim[id] = { title: m.title || "", artist: m.artist || "", album: m.album || "", trackNo: m.trackNo ?? 999 }; });
   saveJson(STORAGE_META_CACHE_KEY, slim);
-}
-
-async function prefetchTracksMetadata(tracks, concurrency = 1) {
-  if (!accessToken || !window.jsmediatags || !tracks.length) return; const pending = tracks.filter((t) => !trackMetaCache[t.id]?.artist); if (!pending.length) return; let i = 0;
-  async function worker() {
-    while (i < pending.length) {
-      const track = pending[i++]; if (!accessToken) return;
-      try {
-        const res = await fetch(`https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`, { headers: { Authorization: `Bearer ${accessToken}` } }); if (!res.ok) continue;
-        const blob = new Blob([await res.blob()], { type: inferAudioMime(track) }), fallback = track.name.replace(/\.[^/.]+$/, "");
-        await new Promise((resolve) => {
-          window.jsmediatags.read(blob, {
-            onSuccess: (tag) => { const t = tag.tags || {}, p = trackMetaCache[track.id] || {}; trackMetaCache[track.id] = { title: t.title || p.title || fallback, artist: t.artist || p.artist || "Artista desconocido", album: t.album || p.album || "", trackNo: parseTrackNumber(t.track) || p.trackNo || 999, cover: p.cover || DEFAULT_COVER }; resolve(); },
-            onError: () => { const p = trackMetaCache[track.id] || {}; trackMetaCache[track.id] = { title: p.title || fallback, artist: p.artist || "Google Drive", album: p.album || "", trackNo: p.trackNo || 999, cover: p.cover || DEFAULT_COVER }; resolve(); },
-          });
-        });
-        saveTextMetaCache(); refreshAllTrackLists(); renderDiagInfo();
-      } catch (_) {}
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(concurrency, pending.length) }, worker));
 }
 
 function refreshAllTrackLists() { renderTrackList($("recentUploadsList"), recentUploads, recentUploads); renderTrackList($("radioTrackList"), activeQueue, activeQueue); renderSearchResults($("searchInput").value); if (currentAlbumName) openAlbumDetail(currentAlbumName); }
@@ -991,32 +1129,31 @@ function setupEqAudio() {
 function inferAudioMime(track) { if (track.mimeType && track.mimeType.startsWith("audio/")) return track.mimeType; const n = track.name.toLowerCase(); if (n.endsWith(".m4a") || n.endsWith(".aac")) return "audio/mp4"; if (n.endsWith(".flac")) return "audio/flac"; return "audio/mpeg"; }
 
 async function playTrackById(id) {
-  const track = allTracks.find((t) => t.id === id); if (!track) return;
+  const track = allTracks.find((t) => t.id === id);
+  if (!track) {
+    showToast("Conecta Drive para cargar la biblioteca");
+    return;
+  }
   clearInterval(fadeTimer); isFading = false; audio.volume = 1; currentTrackId = track.id; recordTrackPlay(track.id);
-  const fallback = track.name.replace(/\.[^/.]+$/, ""); updateMetadataUI(fallback, "Cargando...", "", DEFAULT_COVER); refreshAllTrackLists();
+  const cached = trackMetaCache[track.id];
+  const fallback = track.name.replace(/\.[^/.]+$/, "");
+  updateMetadataUI(cached?.title || fallback, cached?.artist || "Cargando...", cached?.album || "", cached?.cover || DEFAULT_COVER);
+  refreshAllTrackLists();
+
   try {
-    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${track.id}?alt=media`, { headers: { Authorization: `Bearer ${accessToken}` } });
-    if (res.status === 401) { clearSavedToken(); $("loginBtn").style.display = "inline-block"; return; }
-    const blob = new Blob([await res.blob()], { type: inferAudioMime(track) });
-    if (prevBlobUrl) URL.revokeObjectURL(prevBlobUrl);
-    prevBlobUrl = currentBlobUrl;
-    currentBlobUrl = URL.createObjectURL(blob);
-    audio.src = currentBlobUrl; audio.load(); await audio.play();
-    if (eqState.enabled) setupEqAudio();
-    if (window.jsmediatags) {
-      window.jsmediatags.read(blob, {
-        onSuccess: (tag) => {
-          const t = tag.tags || {}; let cover = DEFAULT_COVER;
-          if (t.picture?.data?.length) { const bytes = new Uint8Array(t.picture.data); let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); cover = `data:${t.picture.format || "image/jpeg"};base64,${btoa(bin)}`; }
-          const title = t.title || fallback, artist = t.artist || "Artista desconocido", album = t.album || "";
-          trackMetaCache[track.id] = { title, artist, album, trackNo: parseTrackNumber(t.track), cover };
-          saveTextMetaCache(); updateMetadataUI(title, artist, album, cover); refreshAllTrackLists(); renderDiagInfo();
-          if (currentPlaylistId) renderPlaylistDetail(currentPlaylistId); renderLibraryPlaylists(); renderRecentPlaylists(); renderRecentSearches();
-        },
-        onError: () => { trackMetaCache[track.id] = { title: fallback, artist: "Google Drive", album: "", trackNo: 999, cover: DEFAULT_COVER }; saveTextMetaCache(); updateMetadataUI(fallback, "Google Drive", "", DEFAULT_COVER); refreshAllTrackLists(); },
-      });
+    const url = await fetchTrackBlobUrl(track);
+    if (!url) {
+      updateMetadataUI(fallback, "No se pudo cargar desde Drive", "", DEFAULT_COVER);
+      return;
     }
-  } catch (err) { updateMetadataUI(fallback, `Error: ${err.message}`, "", DEFAULT_COVER); }
+    audio.src = url;
+    audio.load();
+    await audio.play();
+    if (eqState.enabled) setupEqAudio();
+    scheduleSlidingWindowSync(track.id);
+  } catch (err) {
+    updateMetadataUI(fallback, `Error: ${err.message}`, "", DEFAULT_COVER);
+  }
 }
 
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m])); }
